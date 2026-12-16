@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="ytm-mcp-smart logo" width="600"/>
+  <img src="assets/logo.svg" alt="YTM MCP Smart logo" width="600"/>
 </p>
 
 <p align="center">
@@ -7,82 +7,89 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/platform-linux%2Farm64%20%7C%20armv7-blue" alt="Platform"/>
-  <img src="https://img.shields.io/badge/Go-1.27-00ADD8?logo=go" alt="Go"/>
-  <img src="https://img.shields.io/badge/LLM-GitHub%20Copilot%20OAuth-818cf8" alt="GitHub Copilot"/>
-  <img src="https://img.shields.io/badge/Music-Smart%20YouTube%20Music%20MCP-ff0000" alt="YouTube Music"/>
-  <img src="https://img.shields.io/badge/license-Apache--2.0-green" alt="License"/>
+  <a href="https://github.com/tomagafk82-lang/ytm-mcp-smart/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/tomagafk82-lang/ytm-mcp-smart/release.yml?branch=main&label=CI" alt="CI"/></a>
+  <a href="https://github.com/tomagafk82-lang/ytm-mcp-smart/releases"><img src="https://img.shields.io/github/v/release/tomagafk82-lang/ytm-mcp-smart?include_prereleases&label=release" alt="Release"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/tomagafk82-lang/ytm-mcp-smart" alt="License"/></a>
+  <img src="https://img.shields.io/badge/platform-arm64%20%7C%20armv7%20(exp)-blue" alt="Platform"/>
+  <img src="https://img.shields.io/github/repo-size/tomagafk82-lang/ytm-mcp-smart" alt="Repo Size"/>
 </p>
 
-**YTM MCP Smart** — автономный голосовой ИИ-комплект и умный поиск YouTube Music для рутованных **Яндекс Станций** (проверено на **Станции Мини 2**, `aarch64`, 238 МБ ОЗУ) без подписки и без внешнего сервера. Объединяет встроенный Go-провайдер **GitHub Copilot OAuth** внутри `quasar-bridge` (без Node.js и Copilot SDK) и умный MCP-сервер **ytm-mcp** с многофакторным ранжированием, нечётким поиском для ошибок ASR, очередью воспроизведения и проверкой реального старта звука.
+**YTM MCP Smart** — умный поиск и воспроизведение музыки/сказок с YouTube Music для рутованных **Яндекс Станций** (проверено на **Станции Мини 2**, `aarch64`, 238 МБ ОЗУ) **без подписки Яндекс Плюс и без внешнего домашнего сервера**.
+
+Вместо слепого запуска первого попавшегося результата YouTube (часто — ремикс, караоке, стрим игры или другая сказка), **ytm-mcp-smart** анализирует ~25 кандидатов, исправляет опечатки распознавания речи (ASR), проверяет фактический старт звука (`status == "playing" && position_ms > 0`) и ведёт очередь воспроизведения. Дополнительное преимущество — встроенный в `quasar-bridge` быстрый Go-провайдер **GitHub Copilot OAuth** (`~1.12 с` медиана ответа, без Node.js).
 
 ---
 
-## Ключевые улучшения
+## Главные показатели (Станция Мини 2)
 
-1. **Встроенный Go-провайдер GitHub Copilot OAuth (`internal/copilot`, `internal/llm/copilot.go`):**
-   - Прямой инференс через `api.individual.githubcopilot.com` с OAuth Device Flow (`-copilot-auth login|status|logout`), хранением токена с правами `0600`, кэшем `/auto` `session_token` на 24 часа, постоянным HTTPS Keep-Alive, автообновлением при `401` и автоматическим fallback (`QUASAR_LLM_FALLBACK_*`) при `401`/`403`/`429`/`5xx` или обрыве сети.
-2. **Умный многокандидатный `ytm-mcp` (`ytm-mcp/`):**
-   - Запрашивает `ytm-alice --json search` (~25 кандидатов) и ранжирует их по совпадению названия/исполнителя, расстоянию Левенштейна (ошибки распознавания речи), типу контента (`music`, `fairy_tale`, `audiobook`), длительности и штрафует каверы/пародии/tribute/karaoke.
-   - **Безопасный выбор при сомнениях:** при `medium`/`low` `confidence` воспроизведение **не запускается вслепую** — топ-5 кандидатов возвращаются модели для оценки (`track_id` или уточнение у пользователя).
-   - **Проверка фактического воспроизведения (`waitForPlaying`):** опрашивает `ytm-alice status` до перехода в `status == "playing"` и `position_ms > 0` (`buffering` больше не считается успехом), автоматически переключаясь на следующего кандидата при залипании или CDN 403.
-   - **Очередь и исключение отклонённых треков:** хранит очередь в `/tmp/ytm-mcp-queue.json` (для команды «следующий трек») и отклонённые треки в `/tmp/ytm-mcp-rejected.json` (`exclude_current=true` на «играет не то, включи другую»).
-3. **Защита от галлюцинаций и минимальная задержка (`agent.go`):**
-   - **Умный `QUASAR_FAST_TOOL_REPLY`:** пропускает 2-й раунд LLM (~1.2 с экономии) **только** при `confidence == "high"` и успешном старте трека.
-   - **Защита от пустых подтверждений (`looksLikeUnbackedPlaybackClaim`):** не даёт модели сказать «Включаю», если инструмент не был вызван.
-   - **Дедупликация playback-команд (6 с):** исключает повторный запуск музыки при ретраях.
+| **-38.1%** на флеше | **~7×** компактнее `ytm-mcp` | **-15.9%** ОЗУ | **93.9%** реальный старт | **0** падений плеера |
+| :---: | :---: | :---: | :---: | :---: |
+| `10.66 МБ` вместо `17.21 МБ` *(с AirPlay PCM)* | `1.11 МБ` вместо `7.73 МБ` *(UPX 5.2.1)* | `35,336 kB` вместо `41,996 kB` `VmRSS` | `31 / 33` живых запросов (`playing` + `pos > 0`) | За 40 запросов (тест + стресс-тест) |
+
+> **Честные ограничения:** Все замеры сняты на нашей Станции Мини 2 (`linux/arm64`). Сборка **ARMv7** компилируется в CI, но является **экспериментальной** (на реальном устройстве не проверялась). Для YouTube Music, ASR/TTS Яндекса и Copilot нужен интернет; условия и лимиты Copilot Free определяются GitHub.
 
 ---
 
-## Сравнение со штатной сборкой (Станция Мини 2)
+## Примеры реальных голосовых команд
 
-| Метрика | Штатная (`quasar-bridge` + `ytm-mcp`) | **YTM MCP Smart** | Разница |
-| :--- | :---: | :---: | :---: |
-| **Бинарник `quasar-bridge` (UPX 5.2.1 + AirPlay PCM)** | `9,480,694` Б | **`9,551,718` Б** | `+71 КБ` (AirPlay сохранён) |
-| **Бинарник `ytm-mcp` (UPX 5.2.1)** | `7,733,408` Б | **`1,106,432` Б** | **-6.63 МБ (-85.7%, в ~7× меньше)** |
-| **Суммарный размер на флеше** | `17,214,102` Б | **`10,658,150` Б** | **-6.56 МБ (-38.1% экономии)** |
-| **Память `quasar-bridge` (`VmRSS`)** | `41,996 kB` | **`35,336 kB`** | **-6,660 kB (-15.9%)** |
-| **Фактический запуск (33 целевых запроса)** | `21 / 33` (`63.6%`) | **`31 / 33` (`93.9%`)** | **+30.3 п.п.** |
-| **Задержка прогретого демона (`pos>0`)** | — | **`p50: 4,103 мс` / `p95: 18,904 мс`** | `1.12 с` LLM (`auto:fast`); `p95` с учётом CDN-ретраев |
-| **Падения `ytm-alice` за 40 запросов** | Несколько `SIGKILL` | **`0`** | **0 падений при сериализации** |
+| Что вы говорите | Что происходит внутри | Результат |
+| :--- | :--- | :--- |
+| *«Алиса, поставь лекин парк нам»* | Copilot исправляет ASR-ошибку → `Linkin Park`; `ytm-mcp` отсеивает каверы и караоке | Играет **Linkin Park — Numb** (или уточнение при неоднозначности) |
+| *«Включи царь солтан»* | Ошибка ASR `солтан` → `Сказка о царе Салтане`, `content_type=fairy_tale` | Играет **А.С. Пушкин — Сказка о царе Салтане** (`37:40`) |
+| *«Поставь би два полковнику»* | Расшифровка `би два` → `Би-2 Полковнику никто не пишет` | Играет **Би-2 — Полковнику никто не пишет** |
+| *«Включи сказку про белого бычка»* | Отсев коротких роликов и стримов; если трек №1 завис в `buffering`, автопереключение на №2 | Играет **Бычок-соломенничек** (`pos > 0` подтверждён) |
+| *«Играет не то, включи другую»* | `exclude_current=true` заносит текущий трек в `/tmp/ytm-mcp-rejected.json` и выбирает следующий | Переключает на другую версию / трек |
+| *«Поставь на паузу»* / *«Что сейчас играет»* / *«Следующий трек»* | Правило `speaker_playback` направляет локально в `ytm-mcp` (`control_playback` / `now_playing` / очередь) | Ставит на паузу, называет трек или берёт следующий из очереди |
 
 ---
 
-## Архитектура
+## Сравнение с оригинальными компонентами
 
-```mermaid
-flowchart LR
-    User["Голосовая команда (Алиса)"] --> QB["quasar-bridge (Go, на колонке)"]
-    QB -->|Таймеры / умный дом| Yandex["Облако Яндекса"]
-    QB -->|Музыка / ИИ / пауза| Agent["Agent (дедупликация + fast reply gate)"]
-    Agent -->|Кэш /auto + Keep-Alive| Copilot["GitHub Copilot OAuth API"]
-    Copilot -->|401/403/429/5xx| Fallback["Резервная LLM (Gemini / OpenAI)"]
-    Agent -->|stdio MCP| YTM["ytm-mcp (ранжирование + очередь + исключения)"]
-    YTM -->|Сериализация + таймаут 12с| Alice["ytm-alice (v0.7.8-fork)"]
-```
+| Возможность | Оригинальный `ytm-mcp` + штатный `quasar-bridge` | **YTM MCP Smart (`v1.0.0-rc.3`)** |
+| :--- | :--- | :--- |
+| **Выбор трека** | Слепой запуск индекса №0 из поиска | Ранжирование ~25 кандидатов по названию, исполнителю, расстоянию Левенштейна, типу и длительности |
+| **Фильтр каверов и пародий** | Отсутствует (часто включает ремиксы, караоке, стримы) | Штрафует `tribute`, `instrumental`, `karaoke`, `cover`, `slowed`, `remix`, если их не просили |
+| **Сомнительный результат** | Запускает воспроизведение сразу | При `medium`/`low` `confidence` возвращает топ-5 кандидатов модели **без** запуска звука |
+| **Проверка старта звука** | Считает команду успешной сразу после вызова | Ждёт `status == "playing" && position_ms > 0`; при залипании/403 пробует следующего кандидата |
+| **Стабильность плеера** | Конкурентные вызовы могли вешать/перезапускать `ytm-alice` | Сериализация через мьютекс `ytmMu` + таймаут `12 с` + автоповтор (`0` падений за 40 запросов) |
+| **Очередь и отклонённые треки** | Очередь из 1 трека при запуске по URL | Очередь `/tmp/ytm-mcp-queue.json` (`next`) и кэш `/tmp/ytm-mcp-rejected.json` *(сбрасываются при ребуте)* |
+| **ИИ-бэкенд** | Внешний API-ключ / ChatGPT / тяжёлый Node SDK (`176 МБ`) | Встроенный Go **GitHub Copilot OAuth** (`auto:fast` `1.12–1.16 с`, `0.0%` квоты в 20× тесте) + fallback |
+| **AirPlay и штатная Алиса** | Поддерживаются | **Полностью сохранены** (`station-pcm-package` встроен; таймеры и умный дом работают через Яндекс) |
+
+---
+
+## Поддерживаемые команды и совместимость
+
+- **Музыка, сказки, аудиокниги (`play_music`):** `query`, `track_id`, `content_type` (`auto`, `music`, `fairy_tale`, `audiobook`), `exclude_current`, `exclude_ids`.
+- **Управление воспроизведением (`control_playback`):** `pause`, `resume`, `stop`, `next`, `previous`, `like`, `dislike`, `repeat`, `repeat-off`, `shuffle-on`, `shuffle-off`, `seek` (`seconds`).
+- **Статус (`now_playing`):** возвращает `id`, `title`, `artists`, `duration`, `position` и `status`.
+- **Совместимость:** `ytm-mcp` работает по стандартному протоколу MCP (`stdio`) и совместим **как** с нашим доработанным `quasar-bridge`, **так и** с оригинальным [`skrashevich/quasar-bridge`](https://github.com/skrashevich/quasar-bridge) (режим `YTM_ONLY=1`).
+
+### Предварительные требования
+- Рутованная Яндекс Станция с доступом по ADB или SSH.
+- Установленный [`ytm-alice`](https://github.com/SPAWNRYS-ban/ytm-alice) (`v0.7.8` или [`dimakokh/ytm-alice v0.7.8-fork`](https://github.com/dimakokh/ytm-alice/releases/tag/v0.7.8-fork)) в `/data/yam/bin/ytm-alice`.
+- Установленный [`quasar-bridge`](https://github.com/skrashevich/quasar-bridge) в `/bkupgrade/data/opt/quasar-bridge`.
 
 ---
 
 ## Установка, обновление и откат
 
-Подробные замеры по этапам см. в [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
-
-### Быстрая установка (на колонке по SSH / ADB: авто-архитектура, SHA256, автооткат)
+### Режим 1: Полная установка (`ytm-mcp` + `quasar-bridge` с Copilot OAuth и AirPlay PCM)
 ```sh
 curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.3/install.sh | sh
 ```
-Либо установить **только `ytm-mcp`** без замены `quasar-bridge` (сохраняет существующий `quasar-bridge` и AirPlay):
+*(Скрипт сам определяет `arm64`/`armv7`, проверяет >= 12 МБ свободного места, сверяет `SHA256SUMS`, делает бэкап, проверяет `-check-config` и здоровье службы и автоматически откатывается при сбое.)*
+
+### Режим 2: Только `ytm-mcp` (без замены `quasar-bridge`)
 ```sh
 curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.3/install.sh | YTM_ONLY=1 sh
 ```
-Либо скачайте `ytm-mcp-smart-linux-arm64.tar.gz` / `armv7` из раздела [Releases](https://github.com/tomagafk82-lang/ytm-mcp-smart/releases). Релизные сборки сохраняют AirPlay PCM (`station-pcm-package`).
 
-### Авторизация GitHub Copilot OAuth
+### Настройка Copilot OAuth (полный режим)
 ```sh
 /bkupgrade/data/opt/quasar-bridge/app/bin/quasar-bridge -config /data/opt/quasar-bridge/config.json -copilot-auth login
 ```
-
-### Конфигурация `/bkupgrade/data/opt/quasar-bridge/runtime.env`
+Параметры в `/bkupgrade/data/opt/quasar-bridge/runtime.env` (`0600`):
 ```sh
 QUASAR_MODE='hybrid'
 QUASAR_LLM_API='copilot'
@@ -90,7 +97,7 @@ QUASAR_LLM_BASE_URL='https://api.individual.githubcopilot.com'
 QUASAR_LLM_MODEL='fast'
 QUASAR_LLM_COPILOT_AUTH_FILE='/bkupgrade/data/opt/quasar-bridge/copilot_oauth.json'
 QUASAR_FAST_TOOL_REPLY='1'
-# Резервный провайдер (опционально)
+# Рекомендуемый резервный провайдер
 QUASAR_LLM_FALLBACK_URL='https://generativelanguage.googleapis.com/v1beta/openai'
 QUASAR_LLM_FALLBACK_MODEL='gemini-3.5-flash-lite'
 QUASAR_LLM_FALLBACK_API='chat_completions'
@@ -98,15 +105,28 @@ QUASAR_LLM_FALLBACK_API_KEY='<YOUR_FALLBACK_KEY>'
 ```
 
 ### Обновление и откат
-- **Обновление:** запустите `update.sh` (автоматически делает бэкап текущих бинарников и `runtime.env`).
-- **Откат:** запустите `rollback.sh` для возврата `.bak`-версий.
+- **Обновление до последнего совместимого релиза:** `update.sh` (находит последний тег через GitHub API и запускает `install.sh`).
+- **Ручной откат:** `rollback.sh` (восстанавливает `.bak`-бинарники и `runtime.env.bak`, перезапускает `S96quasar-bridge`).
 
 ---
 
-## Известные ограничения
-- **YouTube CDN `HTTP 403`:** на части треков, где `ytm-alice` переключается на запасной Music-эндпоинт с 1 МБ preview-URL, `googlevideo.com` может отдавать `HTTP 403` на чанке `1048576-2097151`. `ytm-mcp` смягчает это проверкой `playing + pos > 0` и автопереключением на следующего кандидата.
-- **Условия OAuth:** прямой OAuth использует Device Flow OpenCode; для гарантированной безотказности рекомендуется задать `QUASAR_LLM_FALLBACK_*`.
+## Надёжность и производительность
+- **Автозапуск после перезагрузки:** `S96quasar-bridge` поднимается автоматически; `copilot_oauth.json` и `runtime.env` хранятся в `/bkupgrade` с правами `0600` (не попадают в логи). Примечание: `/tmp/ytm-mcp-queue.json` и `/tmp/ytm-mcp-rejected.json` находятся в `tmpfs` и очищаются при перезагрузке.
+- **Copilot Free и скорость:** в 20× бенчмарке прямой OAuth `auto:fast` показал медиану **`1.159 с`** (**в 2.2× быстрее** SDK с `2.567 с`) при расходе квоты `chat` `0.0%` (`199/200`). При `401`/`403`/`429`/`5xx` или потере сети срабатывает автоматический fallback.
+- **Задержки на живой службе:** `p50 = 4,103 мс` (`p95 = 18,904 мс` при переборе кандидатов из-за CDN-403) по 35 запросам; `93.9%` (`31/33`) подтверждённых стартов (`playing` + `pos > 0`). Подробности в [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
+---
+
+## FAQ и диагностика проблем
+- **В прошивке колонки нет `curl` или `wget`.**
+  Скачайте `ytm-mcp-smart-linux-arm64.tar.gz` и `SHA256SUMS` на ПК, скопируйте в `/tmp/` по ADB/SCP, проверьте `sha256sum` и распакуйте через `gzip -dc ytm-mcp-smart-linux-arm64.tar.gz | tar -xf -` (в BusyBox `tar` нет флага `-z`).
+- **Ошибка `-check-config`: `hybrid mode requires LLM URL and model`.**
+  Перед ручной проверкой подгрузите `runtime.env`: `set -a; . /bkupgrade/data/opt/quasar-bridge/runtime.env; set +a`. В `install.sh` это уже делается автоматически в подоболочке.
+- **Трек не запустился или завис в `buffering`.**
+  YouTube CDN на некоторых треках отдаёт `HTTP 403` на чанке `1048576-2097151`. `ytm-mcp` отслеживает `pos == 0` и сам переключается на следующего кандидата, либо можно сказать *«включи другую»*.
+- **Где смотреть логи?**
+  `tail -n 50 /bkupgrade/data/opt/quasar-bridge/service.log` (ротация при 1 МБ) и `tail -n 30 /tmp/ytm-mcp.log`.
 
 ## Благодарности и лицензии
-- Основано на [`skrashevich/quasar-bridge`](https://github.com/skrashevich/quasar-bridge) (Apache-2.0 — см. `quasar-bridge/LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES`).
-- Работает совместно с [`SPAWNRYS-ban/ytm-alice`](https://github.com/SPAWNRYS-ban/ytm-alice) и [`dimakokh/ytm-alice`](https://github.com/dimakokh/ytm-alice).
+- Проект распространяется под лицензией **Apache-2.0** ([LICENSE](LICENSE)).
+- Основан на [`skrashevich/quasar-bridge`](https://github.com/skrashevich/quasar-bridge) (Apache-2.0, `NOTICE`, `THIRD_PARTY_NOTICES` сохранены) и [`SPAWNRYS-ban/ytm-alice`](https://github.com/SPAWNRYS-ban/ytm-alice) / [`dimakokh/ytm-alice`](https://github.com/dimakokh/ytm-alice).
