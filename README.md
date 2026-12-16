@@ -27,7 +27,7 @@
    - **Confidence-gated playback:** `medium`/`low` confidence results **never** start playing blindly—candidates are returned to the LLM for evaluation (`track_id` selection or user clarification).
    - **Real playback verification (`waitForPlaying`):** polls `ytm-alice status` until `status == "playing"` and `position_ms > 0`, automatically falling back to the next ranked candidate if a track stalls in `buffering` or hits a YouTube CDN error.
    - **Persistent queue & rejection cache:** maintains `/tmp/ytm-mcp-queue.json` for `"next track"` and `/tmp/ytm-mcp-rejected.json` (`exclude_current=true`) when the user says *"wrong track, play another"*.
-3. **Zero-Hallucination & Low-Latency `agent.go`:**
+3. **Hallucination Guard & Low-Latency `agent.go`:**
    - **Confidence-gated `QUASAR_FAST_TOOL_REPLY`:** skips the 2nd LLM roundtrip (~1.2s saved) **only** when `confidence == "high"` and playback succeeded.
    - **Anti-hallucination guard (`looksLikeUnbackedPlaybackClaim`):** blocks the LLM from saying *"Playing..."* without actually calling `play_music`.
    - **6-second playback deduplication:** prevents duplicate tool execution on retries or provider switches.
@@ -44,8 +44,8 @@
 | **Free space on `/bkupgrade`** | `33.1 MB` | **`35.4 MB`** | **+2.3 MB** |
 | **`quasar-bridge` RAM (`VmRSS`)** | `41,996 kB` (~41 MB) | **`29,012–37,844 kB`** | **-4 to -13 MB** |
 | **Verified real playback (33 target queries)** | `21 / 33` (`63.6%`) | **`31 / 33` (`93.9%`)** | **+30.3 pp** |
-| **Live daemon latency (`p50`, verified `pos>0`)** | — | **`4,103 ms` (`4.10 s`)** | `1.12 s` LLM (`auto:fast`) |
-| **`ytm-alice` daemon crashes (40-query run)** | Multiple `SIGKILL` | **`0`** | **100% stable** |
+| **Live daemon latency (verified `pos>0`)** | — | **`p50: 4,103 ms` / `p95: 18,904 ms`** | `1.12 s` LLM (`auto:fast`); `p95` includes CDN retries |
+| **`ytm-alice` daemon crashes (40-query run)** | Multiple `SIGKILL` | **`0`** | **0 crashes under serialized execution** |
 
 ---
 
@@ -66,11 +66,15 @@ flowchart LR
 
 ## Installation, Update & Rollback
 
-### Quick Install (on speaker via SSH / ADB)
+### Quick Install (on speaker via SSH / ADB, auto-arch + SHA256 + auto-rollback)
 ```sh
-curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0/install.sh | sh
+curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.2/install.sh | sh
 ```
-Or download `ytm-mcp-smart-linux-arm64.tar.gz` from [Releases](https://github.com/tomagafk82-lang/ytm-mcp-smart/releases).
+Or install **only `ytm-mcp`** without replacing `quasar-bridge` (preserves your existing `quasar-bridge` & AirPlay setup):
+```sh
+curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.2/install.sh | YTM_ONLY=1 sh
+```
+Or download `ytm-mcp-smart-linux-arm64.tar.gz` / `armv7` from [Releases](https://github.com/tomagafk82-lang/ytm-mcp-smart/releases). Release builds embed AirPlay PCM via `station-pcm-package`.
 
 ### Authenticate GitHub Copilot OAuth
 ```sh

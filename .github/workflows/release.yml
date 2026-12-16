@@ -21,7 +21,7 @@ jobs:
 
       - name: Run unit tests
         run: |
-          (cd quasar-bridge && go test ./internal/llm/... ./internal/assistant/... ./internal/copilot/...)
+          (cd quasar-bridge && go test ./internal/llm/... ./internal/assistant/... ./internal/copilot/... ./internal/chatgpt/...)
           (cd ytm-mcp && go test -v ./...)
 
       - name: Install UPX 5.2.1
@@ -30,9 +30,14 @@ jobs:
           tar -xf /tmp/upx.tar.xz -C /tmp
           echo "/tmp/upx-5.2.1-amd64_linux" >> "$GITHUB_PATH"
 
-      - name: Build arm64 & armv7 packages
+      - name: Build arm64 & armv7 packages (with AirPlay PCM)
         run: |
           mkdir -p dist
+          REAL_UPX="$(command -v upx)"
+          mkdir -p /tmp/upx-shim
+          printf '#!/bin/sh\nif [ "$1" = "--ultra-brute" ]; then shift; set -- -6 "$@"; fi\nexec "%s" "$@"\n' "$REAL_UPX" > /tmp/upx-shim/upx
+          chmod +x /tmp/upx-shim/upx
+
           for arch in arm64 armv7; do
             pkg="dist/pkg-$arch"
             mkdir -p "$pkg"
@@ -41,9 +46,10 @@ jobs:
             else
               GOARCH_VAL=arm64 GOARM_VAL=""
             fi
-            (cd quasar-bridge && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH_VAL" GOARM="$GOARM_VAL" go build -trimpath -ldflags="-s -w" -o "../$pkg/quasar-bridge" ./cmd/quasar-bridge)
+            (cd quasar-bridge && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH_VAL" GOARM="$GOARM_VAL" go build -trimpath -ldflags="-s -w -X github.com/skrashevich/quasar-bridge/internal/update.Version=${GITHUB_REF_NAME:-dev}" -o "../$pkg/quasar-bridge" ./cmd/quasar-bridge)
+            (cd quasar-bridge && PATH="/tmp/upx-shim:$PATH" go run github.com/skrashevich/station-airplay/cmd/station-pcm-package -arch "$arch" -binary "../$pkg/quasar-bridge" -upx)
             (cd ytm-mcp && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH_VAL" GOARM="$GOARM_VAL" go build -trimpath -ldflags="-s -w" -o "../$pkg/ytm-mcp" ./)
-            upx -6 --no-lzma "$pkg/quasar-bridge" "$pkg/ytm-mcp"
+            upx -6 --no-lzma "$pkg/ytm-mcp"
             tar -czf "dist/ytm-mcp-smart-linux-${arch}.tar.gz" -C "$pkg" quasar-bridge ytm-mcp
             rm -rf "$pkg"
           done
@@ -54,6 +60,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ contains(github.ref, '-') }}
           files: |
             dist/ytm-mcp-smart-linux-*.tar.gz
             dist/SHA256SUMS
