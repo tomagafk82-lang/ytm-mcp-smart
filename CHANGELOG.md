@@ -2,6 +2,13 @@
 
 All notable changes to **YTM MCP Smart** are documented in this file.
 
+## [v1.0.0-rc.3] - 2026-12-16 (Pre-release)
+
+### Fixed & Improved
+- `scripts/install.sh`: BusyBox-compatible `gzip -dc | tar -xf -` extraction and sourcing `runtime.env` before `-check-config`.
+- `.github/workflows/release.yml`: upgraded to `actions/checkout@v5`, `actions/setup-go@v6` (`cache-dependency-path: quasar-bridge/go.sum`), Node.js 24 runner mode, and `gh release create` (eliminating CI deprecation/cache warnings).
+- Added [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and recalculated resource savings with AirPlay PCM enabled (`-38.1%` combined binary size, `-15.9%` `VmRSS`).
+
 ## [v1.0.0-rc.2] - 2026-12-16 (Pre-release)
 
 ### Upstream Base

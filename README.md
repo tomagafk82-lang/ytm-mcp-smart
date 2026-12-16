@@ -38,11 +38,10 @@
 
 | Metric | Stock (`quasar-bridge` + `ytm-mcp`) | **YTM MCP Smart** | Delta |
 | :--- | :---: | :---: | :---: |
-| **`quasar-bridge` binary (UPX 5.2.1)** | `9,480,694` B | **`7,824,932` B** | **-1.65 MB** |
-| **`ytm-mcp` binary (UPX 5.2.1)** | `7,733,408` B | **`1,106,848` B** | **-6.63 MB (7× smaller)** |
-| **Combined flash footprint** | `17.21 MB` | **`8.93 MB`** | **~8.3 MB saved** |
-| **Free space on `/bkupgrade`** | `33.1 MB` | **`35.4 MB`** | **+2.3 MB** |
-| **`quasar-bridge` RAM (`VmRSS`)** | `41,996 kB` (~41 MB) | **`29,012–37,844 kB`** | **-4 to -13 MB** |
+| **`quasar-bridge` binary (UPX 5.2.1 + AirPlay PCM)** | `9,480,694` B | **`9,551,718` B** | `+71 KB` (AirPlay preserved) |
+| **`ytm-mcp` binary (UPX 5.2.1)** | `7,733,408` B | **`1,106,432` B** | **-6.63 MB (-85.7%, ~7× smaller)** |
+| **Combined flash footprint** | `17,214,102` B | **`10,658,150` B** | **-6.56 MB (-38.1% saved)** |
+| **`quasar-bridge` RAM (`VmRSS`)** | `41,996 kB` | **`35,336 kB`** | **-6,660 kB (-15.9%)** |
 | **Verified real playback (33 target queries)** | `21 / 33` (`63.6%`) | **`31 / 33` (`93.9%`)** | **+30.3 pp** |
 | **Live daemon latency (verified `pos>0`)** | — | **`p50: 4,103 ms` / `p95: 18,904 ms`** | `1.12 s` LLM (`auto:fast`); `p95` includes CDN retries |
 | **`ytm-alice` daemon crashes (40-query run)** | Multiple `SIGKILL` | **`0`** | **0 crashes under serialized execution** |
@@ -66,13 +65,15 @@ flowchart LR
 
 ## Installation, Update & Rollback
 
+See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full stage-by-stage measurements.
+
 ### Quick Install (on speaker via SSH / ADB, auto-arch + SHA256 + auto-rollback)
 ```sh
-curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.2/install.sh | sh
+curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.3/install.sh | sh
 ```
 Or install **only `ytm-mcp`** without replacing `quasar-bridge` (preserves your existing `quasar-bridge` & AirPlay setup):
 ```sh
-curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.2/install.sh | YTM_ONLY=1 sh
+curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.3/install.sh | YTM_ONLY=1 sh
 ```
 Or download `ytm-mcp-smart-linux-arm64.tar.gz` / `armv7` from [Releases](https://github.com/tomagafk82-lang/ytm-mcp-smart/releases). Release builds embed AirPlay PCM via `station-pcm-package`.
 

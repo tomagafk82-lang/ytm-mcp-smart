@@ -13,11 +13,14 @@ permissions:
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: '1.27'
+          cache-dependency-path: quasar-bridge/go.sum
 
       - name: Run unit tests
         run: |
@@ -58,13 +61,16 @@ jobs:
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          prerelease: ${{ contains(github.ref, '-') }}
-          files: |
-            dist/ytm-mcp-smart-linux-*.tar.gz
-            dist/SHA256SUMS
-            dist/install.sh
-            dist/update.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          FLAGS="--generate-notes"
+          case "${GITHUB_REF_NAME}" in
+            *-*) FLAGS="$FLAGS --prerelease" ;;
+          esac
+          gh release create "${GITHUB_REF_NAME}" $FLAGS \
+            dist/ytm-mcp-smart-linux-*.tar.gz \
+            dist/SHA256SUMS \
+            dist/install.sh \
+            dist/update.sh \
             dist/rollback.sh
-          generate_release_notes: true
