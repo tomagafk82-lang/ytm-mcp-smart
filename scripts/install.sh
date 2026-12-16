@@ -64,7 +64,7 @@ download "${BASE_URL}/SHA256SUMS" "$TMP_DIR/SHA256SUMS"
 echo "Verifying SHA256 checksum..."
 (cd "$TMP_DIR" && grep " ${ARCHIVE}\$" SHA256SUMS | sha256sum -c -)
 
-tar -xzf "$TMP_DIR/$ARCHIVE" -C "$TMP_DIR"
+gzip -dc "$TMP_DIR/$ARCHIVE" | tar -xf - -C "$TMP_DIR"
 
 echo "Backing up existing binaries..."
 [ -f "$BIN_DIR/ytm-mcp" ] && cp -f "$BIN_DIR/ytm-mcp" "$BIN_DIR/ytm-mcp.bak"
