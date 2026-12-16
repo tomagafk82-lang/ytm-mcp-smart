@@ -101,13 +101,14 @@ sleep 1
 cp -f "$TMP_DIR/quasar-bridge" "$BRIDGE_DIR/app/bin/quasar-bridge"
 chmod 755 "$BRIDGE_DIR/app/bin/quasar-bridge"
 
-if [ -f "$BRIDGE_DIR/runtime.env" ]; then
-  set -a
-  . "$BRIDGE_DIR/runtime.env"
-  set +a
-fi
-
-if ! "$BRIDGE_DIR/app/bin/quasar-bridge" -config /data/opt/quasar-bridge/config.json -check-config; then
+if ! (
+  if [ -f "$BRIDGE_DIR/runtime.env" ]; then
+    set -a
+    . "$BRIDGE_DIR/runtime.env"
+    set +a
+  fi
+  "$BRIDGE_DIR/app/bin/quasar-bridge" -config /data/opt/quasar-bridge/config.json -check-config
+); then
   rollback_on_fail
 fi
 
