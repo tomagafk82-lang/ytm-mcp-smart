@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" width="640" height="160" role="img" aria-label="quasar-copilot logo">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="50%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#c084fc"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="160" rx="24" fill="url(#bg)"/>
+  <!-- Smart speaker silhouette + AI wave -->
+  <g transform="translate(36, 26)">
+    <rect x="14" y="18" width="80" height="72" rx="36" fill="none" stroke="url(#accent)" stroke-width="5"/>
+    <circle cx="54" cy="54" r="14" fill="url(#accent)"/>
+    <path d="M4 54 C4 26, 26 4, 54 4" fill="none" stroke="#38bdf8" stroke-width="4" stroke-linecap="round" opacity="0.7"/>
+    <path d="M104 54 C104 82, 82 104, 54 104" fill="none" stroke="#c084fc" stroke-width="4" stroke-linecap="round" opacity="0.7"/>
+  </g>
+  <text x="172" y="76" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="40" font-weight="700" fill="#f8fafc" letter-spacing="-0.5">YTM MCP Smart</text>
+  <text x="174" y="112" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="18" font-weight="400" fill="#94a3b8">Autonomous Voice AI &amp; Smart YouTube Music for Yandex Station</text>
+</svg>

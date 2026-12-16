@@ -1,0 +1,29 @@
+# Binaries & build artifacts
+dist/
+*.upx
+*-raw
+*-upx
+quasar-bridge/quasar-bridge
+ytm-mcp/ytm-mcp
+
+# Secrets, tokens & device keys (NEVER commit)
+*oauth*.json
+*auth*.json
+runtime.env*
+*.env
+*.key
+*.pem
+adbkey*
+config.json
+config.*.json
+*.bak
+*.log
+*.tar
+*.tar.gz
+*.yampkg
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
