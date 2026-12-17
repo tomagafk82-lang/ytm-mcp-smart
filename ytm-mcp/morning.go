@@ -147,6 +147,7 @@ var familyBlockedWords = []string{
 	"арестован", "тюрьм", "катастроф", "крушени", "испражнен", "экскрем", "фекал",
 	"скандал", "жертв", "ранен", "войн", "ракет", "обстрел", "дрон", "бпла",
 	"истязан", "избиен", "избил", "приговор", "уголовн", "осужден", "судим", "пытк",
+	"взорвал", "вторжен", "диверси", "спецоперац", "фронт", "секуал", "пошл",
 }
 
 func isFamilySafe(text string) bool {
@@ -655,9 +656,9 @@ func handleMorningBriefing(rawArgs json.RawMessage) any {
 		histLimit = 2
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 4500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 6500*time.Millisecond)
 	defer cancel()
-	hc := &http.Client{Timeout: 3500 * time.Millisecond}
+	hc := &http.Client{Timeout: 5500 * time.Millisecond}
 
 	var mu sync.Mutex
 	var weather map[string]any
@@ -739,6 +740,7 @@ func handleMorningBriefing(rawArgs json.RawMessage) any {
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
+				logLine("morning_history_err err=" + err.Error())
 				failed = append(failed, "history")
 			} else {
 				if histLimit > 0 {
@@ -758,6 +760,9 @@ func handleMorningBriefing(rawArgs json.RawMessage) any {
 			if tracks, err := searchTracks(cfg.MusicQuery); err == nil && len(tracks) > 0 {
 				ranked := rankCandidates(tracks, cfg.MusicQuery, "music", getExcludedSet(nil))
 				for _, r := range ranked {
+					if cfg.FamilyMode && !isFamilySafe(r.Track.Title+" "+r.Track.Artists) {
+						continue
+					}
 					if !isSeen("music:" + r.Track.ID) {
 						musicTrack = r.Track
 						break

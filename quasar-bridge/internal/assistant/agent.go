@@ -130,6 +130,7 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 							}
 						}
 					}
+					slog.Info("morning_briefing_parsed", "pending_track_id", pendingMorningTrackID, "play_tool", pendingMorningPlayTool)
 				}
 			} else if isPlaybackTool(call.Function.Name) {
 				CancelMorningMusic("playback_command")
@@ -249,6 +250,7 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 							}
 						}
 					}
+					slog.Info("morning_briefing_parsed", "pending_track_id", pendingMorningTrackID, "play_tool", pendingMorningPlayTool)
 				}
 			} else if isPlaybackTool(call.Function.Name) {
 				CancelMorningMusic("playback_command")
@@ -328,10 +330,29 @@ func parseToolPayload(rawResult string) map[string]any {
 		return map[string]any{"error": "mcp_error"}
 	}
 	if content, ok := parsed["content"].([]any); ok && len(content) > 0 {
-		if first, ok := content[0].(string); ok {
+		var text string
+		switch v := content[0].(type) {
+		case string:
+			text = v
+		case map[string]any:
+			if t, ok := v["text"].(string); ok {
+				text = t
+			}
+		}
+		if text != "" {
 			var inner map[string]any
-			if json.Unmarshal([]byte(first), &inner) == nil {
+			if json.Unmarshal([]byte(text), &inner) == nil {
 				return inner
+			}
+		}
+	}
+	if trunc, ok := parsed["truncated"].(bool); ok && trunc {
+		if txt, ok := parsed["text"].(string); ok {
+			if idx := strings.Index(txt, `\"pending_music_id\":\"`); idx >= 0 {
+				rest := txt[idx+len(`\"pending_music_id\":\"`):]
+				if end := strings.Index(rest, `\"`); end > 0 {
+					return map[string]any{"pending_music_id": rest[:end]}
+				}
 			}
 		}
 	}
