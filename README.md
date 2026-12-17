@@ -22,9 +22,9 @@ Instead of blindly playing the first YouTube search result (often a remix, karao
 
 ## At a Glance (Measured on Yandex Station Mini 2)
 
-| **-38.1%** Binary Footprint | **~7×** Smaller `ytm-mcp` | **-15.9%** RAM Usage | **93.9%** Verified Playback | **0** Player Crashes |
+| **-29.3%** Binary Footprint | **~3×** Smaller `ytm-mcp` | **-6.7..16.5%** RAM Usage | **93.9%** Verified Playback | **0** Player Crashes |
 | :---: | :---: | :---: | :---: | :---: |
-| `10.66 MB` vs `17.21 MB` *(with AirPlay PCM)* | `1.11 MB` vs `7.73 MB` *(UPX 5.2.1)* | `35,336 kB` vs `41,996 kB` `VmRSS` | `31 / 33` live queries (`playing` + `pos > 0`) | Across 40-query live + stress run |
+| `12.17 MB` vs `17.21 MB` *(with AirPlay PCM)* | `2.62 MB` vs `7.73 MB` *(UPX 5.2.1)* | `35,072–39,168 kB` vs `41,996 kB` `VmRSS` | `31 / 33` live queries (`playing` + `pos > 0`) | Across 40-query live + stress run |
 
 > **Honest Scope:** Measurements are from our own Yandex Station Mini 2 (`linux/arm64`). **ARMv7** builds are compiled in CI and are **experimental** (untested on hardware). Internet access is required for YouTube Music, Yandex ASR/TTS, and Copilot; GitHub Copilot Free availability and limits are governed by GitHub.
 
@@ -63,7 +63,7 @@ Instead of blindly playing the first YouTube search result (often a remix, karao
 - **Music & Audiobooks (`play_music`):** `query`, `track_id`, `content_type` (`auto`, `music`, `fairy_tale`, `audiobook`), `exclude_current`, `exclude_ids`.
 - **Playback Control (`control_playback`):** `pause`, `resume`, `stop`, `next`, `previous`, `like`, `dislike`, `repeat`, `repeat-off`, `shuffle-on`, `shuffle-off`, `seek` (`seconds`).
 - **Status (`now_playing`):** returns current `id`, `title`, `artists`, `duration`, `position`, and `status`.
-- **Personalized Morning Show (`morning_briefing`, `morning_config`):** say *"Доброе утро"* for full-day weather (by explicitly configured city, not IP), parallel RSS news (`news`, `science`, `tech`, `sport`, plus custom RSS URLs), Wikipedia *On This Day* history, verifiable facts & wisdom, family-mode filtering, anti-repeat memory, and TTS-synced music playback (triggered on native `RequestStat` `finished_reported` with adaptive length fallback, canceled immediately by *"Стоп"*). Voice-configurable via *"Настрой утреннее шоу: город Казань, темы наука и спорт"*.
+- **Personalized Morning Show (`morning_briefing`, `morning_config`):** say *"Доброе утро"* for full-day weather (by explicitly configured city or coordinates, not IP), parallel RSS news (`news`, `science`, `tech`, `sport`, plus custom RSS URLs with SSRF validation), Wikipedia *On This Day* history, verifiable facts & wisdom, family-mode filtering, persistent anti-repeat memory (`/data/opt/ytm-morning-seen.json`), and TTS-synced music playback via `ytm-mcp` (strictly correlated by `requestTag` on native `RequestStat` `finished_reported`, canceled immediately by *"Стоп"*). Voice-configurable via *"Настрой утреннее шоу: город Казань, темы наука и спорт"*.
 - **Compatibility:** `ytm-mcp` speaks standard MCP over `stdio` and works **both** with our patched `quasar-bridge` **and** with the unmodified upstream [`skrashevich/quasar-bridge`](https://github.com/skrashevich/quasar-bridge) (`--ytm-only` mode).
 
 ### Prerequisites
@@ -77,13 +77,13 @@ Instead of blindly playing the first YouTube search result (often a remix, karao
 
 ### Mode 1: Full Install (`ytm-mcp` + `quasar-bridge` with Copilot OAuth & AirPlay PCM)
 ```sh
-curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.3/install.sh | sh
+curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.4/install.sh | sh
 ```
 *(Automatically detects `arm64`/`armv7`, checks >=12 MB free space, verifies `SHA256SUMS`, backs up existing binaries, runs `-check-config` + healthcheck, and auto-rolls back on failure.)*
 
 ### Mode 2: Standalone `ytm-mcp` Only (Keep Existing `quasar-bridge`)
 ```sh
-curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.3/install.sh | YTM_ONLY=1 sh
+curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.4/install.sh | YTM_ONLY=1 sh
 ```
 
 ### Copilot OAuth Setup (Full Mode)

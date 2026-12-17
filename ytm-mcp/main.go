@@ -103,6 +103,9 @@ func getExcludedSet(extra []string) map[string]bool {
 }
 
 func logLine(msg string) {
+	if info, err := os.Stat(logFile); err == nil && info.Size() > 256*1024 {
+		_ = os.Rename(logFile, logFile+".1")
+	}
 	f, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return
@@ -526,7 +529,7 @@ func toolDefinitions() []map[string]any {
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"city":        map[string]any{"type": "string", "description": "Optional city override"},
+					"city":        map[string]any{"type": "string", "description": "ONLY set if user explicitly asks for a different city in this command; omit to use saved location"},
 					"music_query": map[string]any{"type": "string", "description": "Optional morning music query override"},
 					"play_music":  map[string]any{"type": "boolean", "description": "Play morning music after briefing"},
 				},

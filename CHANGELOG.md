@@ -2,10 +2,16 @@
 
 All notable changes to **YTM MCP Smart** are documented in this file.
 
-## [Unreleased / main]
+## [v1.0.0-rc.4] - 2026-12-17 (Pre-release)
 
-### Added
-- **Personalized Morning Show (`morning_briefing`, `morning_config`):** full-day Open-Meteo weather by explicit city (not IP), parallel RSS feeds (`news`, `science`, `tech`, `sport`, custom URLs), Wikipedia OnThisDay history, verifiable facts & wisdom, family-mode filtering, anti-repeat memory, voice configuration (`/data/opt/ytm-morning-config.json`), and TTS-synced music playback via `quasar-bridge` `RequestStat` (`OnSoundPlayerEndTime`/`OnPlayerEnd`) + adaptive fallback + instant cancel on `"Стоп"`.
+### Added & Fixed
+- **Personalized Morning Show (`morning_briefing`, `morning_config`):**
+  - Explicit coordinates (`lat`, `lon`, `timezone`) in local `/data/opt/ytm-morning-config.json` (no IP geolocation, no private coordinates in public code).
+  - Fixed negative temperature rounding (`math.Round`), freezing rain (`ледяной дождь`), HTTP status checks, and 24h precipitation max.
+  - Reliable RSS feeds (`TASS`, `Lenta`, `Habr`, `Lenta Sport`) with `<pubDate>` 48h freshness filter, HTML-stripped `<description>` summaries, SSRF URL validation, 5-feed limit, and persistent `/data/opt/ytm-morning-seen.json` marked only after successful briefing assembly.
+  - Wikipedia *On This Day* & *Did You Know?* (`1 MiB` response limit) + 16-fact / 16-wisdom curated fallback banks + stronger family-mode filter.
+  - Strict TTS `requestTag` correlation in `quasar-bridge` (`native.go` -> `agent.go` -> `NotifyTTSFinished`) + adaptive fallback + instant `"Стоп"` cancellation + music launch via `ytm-mcp` (`play_music(track_id=...)`).
+  - Log rotation for `/tmp/ytm-mcp.log` at 256 KB.
 
 ## [v1.0.0-rc.3] - 2026-12-16 (Pre-release)
 

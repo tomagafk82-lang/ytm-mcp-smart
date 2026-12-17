@@ -133,6 +133,14 @@ func (n *Native) Close() {
 	n.mu.Unlock()
 	n.wg.Wait()
 }
+type requestTagKey struct{}
+
+// RequestTag returns the native speaker request tag attached to ctx, if any.
+func RequestTag(ctx context.Context) string {
+	v, _ := ctx.Value(requestTagKey{}).(string)
+	return v
+}
+
 var (
 	// OnTTSPlaybackStatus is notified when the speaker reports RequestStat for TTS playback.
 	OnTTSPlaybackStatus func(requestTag string, finished bool, canceled bool)
@@ -671,18 +679,19 @@ func (n *Native) maybeResolve(p *nativeRequest) {
 		result := Resolution{Route: "yandex"}
 		var err error
 		if n.resolver != nil && strings.TrimSpace(text) != "" {
+			reqCtx := context.WithValue(p.ctx, requestTagKey{}, requestTag(p.id))
 			if routed, ok := n.resolver.(RoutedResolver); ok {
-				decision := routed.Decide(p.ctx, text)
+				decision := routed.Decide(reqCtx, text)
 				slog.Info("native_route_decision", "request", requestTag(p.id), "route", decision.Route, "source", decision.Source)
 				stop := func() {}
 				if decision.Route != "yandex" && n.ProgressAfter > 0 {
 					p.listenOnStreamStart = true
 					stop = n.progress(p)
 				}
-				result, err = routed.ResolveDecision(p.ctx, text, decision)
+				result, err = routed.ResolveDecision(reqCtx, text, decision)
 				stop()
 			} else {
-				result, err = n.resolver.Resolve(p.ctx, text)
+				result, err = n.resolver.Resolve(reqCtx, text)
 			}
 		}
 		if p.ctx.Err() != nil {

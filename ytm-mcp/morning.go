@@ -2,13 +2,19 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"html"
 	"io"
+	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -16,12 +22,16 @@ import (
 
 const (
 	morningConfigFile = "/data/opt/ytm-morning-config.json"
-	morningSeenFile   = "/tmp/ytm-morning-seen.json"
+	morningSeenFile   = "/data/opt/ytm-morning-seen.json"
 	geoCacheFile      = "/tmp/ytm-morning-geo.json"
+	maxCustomRSS      = 5
 )
 
 type MorningConfig struct {
 	City         string   `json:"city"`
+	Lat          float64  `json:"lat,omitempty"`
+	Lon          float64  `json:"lon,omitempty"`
+	Timezone     string   `json:"timezone,omitempty"`
 	Topics       []string `json:"topics"`
 	RSSURLs      []string `json:"rss_urls,omitempty"`
 	Duration     string   `json:"duration"`
@@ -41,7 +51,8 @@ func defaultMorningConfig() MorningConfig {
 	}
 	return MorningConfig{
 		City:         city,
-		Topics:       []string{"news", "science", "tech", "history"},
+		Timezone:     "Europe/Moscow",
+		Topics:       []string{"news", "tech", "history"},
 		Duration:     "medium",
 		FamilyMode:   true,
 		MusicQuery:   mq,
@@ -60,7 +71,7 @@ func loadMorningConfig() MorningConfig {
 		cfg.City = "Москва"
 	}
 	if len(cfg.Topics) == 0 {
-		cfg.Topics = []string{"news", "science", "tech", "history"}
+		cfg.Topics = []string{"news", "tech", "history"}
 	}
 	if cfg.Duration == "" {
 		cfg.Duration = "medium"
@@ -84,6 +95,11 @@ var (
 	seenDB = map[string]int64{}
 )
 
+func seenHash(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:8])
+}
+
 func loadMorningSeen() {
 	seenMu.Lock()
 	defer seenMu.Unlock()
@@ -94,15 +110,25 @@ func loadMorningSeen() {
 	_ = json.Unmarshal(raw, &seenDB)
 }
 
-func isSeenAndMark(key string) bool {
+func isSeen(key string) bool {
+	h := seenHash(key)
+	seenMu.Lock()
+	defer seenMu.Unlock()
+	exp, ok := seenDB[h]
+	return ok && exp > time.Now().Unix()
+}
+
+func markSeenBatch(keys []string) {
+	if len(keys) == 0 {
+		return
+	}
 	seenMu.Lock()
 	defer seenMu.Unlock()
 	now := time.Now().Unix()
-	if exp, ok := seenDB[key]; ok && exp > now {
-		return true
+	for _, k := range keys {
+		seenDB[seenHash(k)] = now + 30*24*3600
 	}
-	seenDB[key] = now + 7*24*3600
-	if len(seenDB) > 150 {
+	if len(seenDB) > 200 {
 		for k, v := range seenDB {
 			if v <= now {
 				delete(seenDB, k)
@@ -112,14 +138,15 @@ func isSeenAndMark(key string) bool {
 	if b, err := json.Marshal(seenDB); err == nil {
 		_ = os.WriteFile(morningSeenFile, b, 0o600)
 	}
-	return false
 }
 
 var familyBlockedWords = []string{
 	"убийств", "убил", "погиб", "смерт", "труп", "теракт", "взрыв", "стрельб",
 	"изнасилован", "педофил", "наркот", "суицид", "самоубий", "ягодиц",
 	"обнажен", "эротик", "порно", "секс", "интим", "расчлен", "пыток", "пытки",
-	"арестован", "тюрьм", "катастроф", "крушени",
+	"арестован", "тюрьм", "катастроф", "крушени", "испражнен", "экскрем", "фекал",
+	"скандал", "жертв", "ранен", "войн", "ракет", "обстрел", "дрон", "бпла",
+	"истязан", "избиен", "избил", "приговор", "уголовн", "осужден", "судим", "пытк",
 }
 
 func isFamilySafe(text string) bool {
@@ -132,80 +159,154 @@ func isFamilySafe(text string) bool {
 	return true
 }
 
+func validateRSSURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return fmt.Errorf("invalid RSS URL")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return fmt.Errorf("local RSS host not allowed")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() {
+			return fmt.Errorf("private RSS IP not allowed")
+		}
+	}
+	return nil
+}
+
+var htmlTagRe = regexp.MustCompile(`<[^>]*>`)
+
+func cleanHTMLSummary(raw string, maxRunes int) string {
+	s := htmlTagRe.ReplaceAllString(raw, " ")
+	s = html.UnescapeString(s)
+	s = strings.Join(strings.Fields(s), " ")
+	rs := []rune(s)
+	if len(rs) > maxRunes {
+		return string(rs[:maxRunes]) + "…"
+	}
+	return s
+}
+
+func parsePubDate(raw string) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}, false
+	}
+	layouts := []string{time.RFC1123Z, time.RFC1123, time.RFC822Z, time.RFC822, time.RFC3339}
+	for _, l := range layouts {
+		if t, err := time.Parse(l, raw); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
 type geoPoint struct {
 	City string  `json:"city"`
 	Lat  float64 `json:"lat"`
 	Lon  float64 `json:"lon"`
+	TZ   string  `json:"tz"`
+}
+
+func roundTemp(v float64) int {
+	return int(math.Round(v))
 }
 
 func wmoConditionRU(code int) string {
-	switch {
-	case code == 0:
+	switch code {
+	case 0:
 		return "ясно"
-	case code == 1 || code == 2:
+	case 1, 2:
 		return "переменная облачность"
-	case code == 3:
+	case 3:
 		return "пасмурно"
-	case code == 45 || code == 48:
+	case 45, 48:
 		return "туман"
-	case code >= 51 && code <= 67:
+	case 51, 53, 55:
+		return "морось"
+	case 56, 57, 66, 67:
+		return "ледяной дождь"
+	case 61, 63, 65:
 		return "дождь"
-	case code >= 71 && code <= 77:
+	case 71, 73, 75:
 		return "снег"
-	case code >= 80 && code <= 82:
+	case 77:
+		return "снежная крупа"
+	case 80, 81, 82:
 		return "ливень"
-	case code >= 85 && code <= 86:
+	case 85, 86:
 		return "снегопад"
-	case code >= 95:
+	case 95, 96, 99:
 		return "гроза"
 	default:
 		return "облачно"
 	}
 }
 
-func resolveCityCoords(ctx context.Context, hc *http.Client, city string) (geoPoint, error) {
+func resolveCoords(ctx context.Context, hc *http.Client, cfg MorningConfig) (geoPoint, error) {
+	if cfg.Lat != 0 || cfg.Lon != 0 {
+		tz := cfg.Timezone
+		if tz == "" {
+			tz = "auto"
+		}
+		return geoPoint{City: cfg.City, Lat: cfg.Lat, Lon: cfg.Lon, TZ: tz}, nil
+	}
 	if raw, err := os.ReadFile(geoCacheFile); err == nil {
 		var cached geoPoint
-		if json.Unmarshal(raw, &cached) == nil && strings.EqualFold(cached.City, city) && cached.Lat != 0 {
+		if json.Unmarshal(raw, &cached) == nil && strings.EqualFold(cached.City, cfg.City) && (cached.Lat != 0 || cached.Lon != 0) {
 			return cached, nil
 		}
 	}
-	u := "https://geocoding-api.open-meteo.com/v1/search?count=1&language=ru&name=" + url.QueryEscape(city)
+	u := "https://geocoding-api.open-meteo.com/v1/search?count=1&language=ru&name=" + url.QueryEscape(cfg.City)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return geoPoint{}, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return geoPoint{}, fmt.Errorf("geocoding HTTP %d", resp.StatusCode)
+	}
 	var res struct {
 		Results []struct {
 			Name      string  `json:"name"`
 			Latitude  float64 `json:"latitude"`
 			Longitude float64 `json:"longitude"`
+			Timezone  string  `json:"timezone"`
 		} `json:"results"`
 	}
 	if body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10)); json.Unmarshal(body, &res) == nil && len(res.Results) > 0 {
-		pt := geoPoint{City: city, Lat: res.Results[0].Latitude, Lon: res.Results[0].Longitude}
+		pt := geoPoint{City: cfg.City, Lat: res.Results[0].Latitude, Lon: res.Results[0].Longitude, TZ: res.Results[0].Timezone}
 		if b, err := json.Marshal(pt); err == nil {
 			_ = os.WriteFile(geoCacheFile, b, 0o600)
 		}
 		return pt, nil
 	}
-	return geoPoint{}, fmt.Errorf("city not found: %s", city)
+	return geoPoint{}, fmt.Errorf("city not found: %s", cfg.City)
 }
 
-func fetchWeather(ctx context.Context, hc *http.Client, city string) (map[string]any, error) {
-	pt, err := resolveCityCoords(ctx, hc, city)
+func fetchWeather(ctx context.Context, hc *http.Client, cfg MorningConfig) (map[string]any, error) {
+	pt, err := resolveCoords(ctx, hc, cfg)
 	if err != nil {
 		return nil, err
 	}
-	u := fmt.Sprintf("https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code,wind_speed_10m&hourly=temperature_2m,precipitation_probability,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1", pt.Lat, pt.Lon)
+	tz := pt.TZ
+	if tz == "" {
+		tz = "auto"
+	}
+	u := fmt.Sprintf("https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code,wind_speed_10m&hourly=temperature_2m,precipitation_probability,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=%s&forecast_days=1",
+		pt.Lat, pt.Lon, url.QueryEscape(tz))
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("weather HTTP %d", resp.StatusCode)
+	}
 	var res struct {
 		Current struct {
 			Temp float64 `json:"temperature_2m"`
@@ -226,11 +327,17 @@ func fetchWeather(ctx context.Context, hc *http.Client, city string) (map[string
 	if json.Unmarshal(body, &res) != nil {
 		return nil, fmt.Errorf("weather parse error")
 	}
+	maxPrecip := 0
+	for _, p := range res.Hourly.Prob {
+		if p > maxPrecip {
+			maxPrecip = p
+		}
+	}
 	slot := func(idx int) map[string]any {
 		if idx < 0 || idx >= len(res.Hourly.Temp) {
 			return nil
 		}
-		m := map[string]any{"temp_c": int(res.Hourly.Temp[idx] + 0.5)}
+		m := map[string]any{"temp_c": roundTemp(res.Hourly.Temp[idx])}
 		if idx < len(res.Hourly.Code) {
 			m["condition"] = wmoConditionRU(res.Hourly.Code[idx])
 		}
@@ -240,25 +347,36 @@ func fetchWeather(ctx context.Context, hc *http.Client, city string) (map[string
 		return m
 	}
 	out := map[string]any{
-		"city":      city,
-		"now_c":     int(res.Current.Temp + 0.5),
-		"condition": wmoConditionRU(res.Current.Code),
-		"wind_kmh":  int(res.Current.Wind + 0.5),
-		"morning":   slot(9),
-		"afternoon": slot(15),
-		"evening":   slot(21),
-		"night":     slot(23),
+		"city":           cfg.City,
+		"now_c":          roundTemp(res.Current.Temp),
+		"condition":      wmoConditionRU(res.Current.Code),
+		"wind_kmh":       roundTemp(res.Current.Wind),
+		"precip_max_pct": maxPrecip,
+		"morning":        slot(9),
+		"afternoon":      slot(15),
+		"evening":        slot(21),
+		"night":          slot(23),
 	}
 	if len(res.Daily.Min) > 0 {
-		out["min_c"] = int(res.Daily.Min[0] + 0.5)
+		out["min_c"] = roundTemp(res.Daily.Min[0])
 	}
 	if len(res.Daily.Max) > 0 {
-		out["max_c"] = int(res.Daily.Max[0] + 0.5)
+		out["max_c"] = roundTemp(res.Daily.Max[0])
 	}
 	return out, nil
 }
 
-func fetchRSS(ctx context.Context, hc *http.Client, feedURL, label string, family bool, limit int) ([]string, error) {
+type newsItem struct {
+	Source  string `json:"source"`
+	Title   string `json:"title"`
+	Summary string `json:"summary,omitempty"`
+	seenKey string
+}
+
+func fetchRSS(ctx context.Context, hc *http.Client, feedURL, label string, family bool, limit int) ([]newsItem, error) {
+	if err := validateRSSURL(feedURL); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, feedURL, nil)
 	if err != nil {
 		return nil, err
@@ -272,31 +390,38 @@ func fetchRSS(ctx context.Context, hc *http.Client, feedURL, label string, famil
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	var rss struct {
 		Channel struct {
 			Items []struct {
-				Title string `xml:"title"`
+				Title       string `xml:"title"`
+				Description string `xml:"description"`
+				PubDate     string `xml:"pubDate"`
 			} `xml:"item"`
 		} `xml:"channel"`
 	}
 	if xml.Unmarshal(body, &rss) != nil {
 		return nil, fmt.Errorf("rss parse error")
 	}
-	out := make([]string, 0, limit)
+	cutoff := time.Now().Add(-48 * time.Hour)
+	out := make([]newsItem, 0, limit)
 	for _, it := range rss.Channel.Items {
 		t := strings.TrimSpace(it.Title)
-		if t == "" || (family && !isFamilySafe(t)) {
+		if t == "" {
 			continue
 		}
-		if isSeenAndMark("rss:" + t) {
+		if pd, ok := parsePubDate(it.PubDate); ok && pd.Before(cutoff) {
 			continue
 		}
-		if label != "" {
-			out = append(out, fmt.Sprintf("[%s] %s", label, t))
-		} else {
-			out = append(out, t)
+		sum := cleanHTMLSummary(it.Description, 140)
+		if family && (!isFamilySafe(t) || !isFamilySafe(sum)) {
+			continue
 		}
+		sk := "rss:" + t
+		if isSeen(sk) {
+			continue
+		}
+		out = append(out, newsItem{Source: label, Title: t, Summary: sum, seenKey: sk})
 		if len(out) >= limit {
 			break
 		}
@@ -304,18 +429,18 @@ func fetchRSS(ctx context.Context, hc *http.Client, feedURL, label string, famil
 	return out, nil
 }
 
-func fetchHistoryEvents(ctx context.Context, hc *http.Client, family bool, limit int) ([]string, error) {
+func fetchHistoryAndFact(ctx context.Context, hc *http.Client, family bool, histLimit int) (events []string, wikiFact string, seenKeys []string, err error) {
 	now := time.Now()
 	u := fmt.Sprintf("https://ru.wikipedia.org/api/rest_v1/feed/onthisday/events/%02d/%02d", int(now.Month()), now.Day())
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	req.Header.Set("User-Agent", "ytm-mcp-smart/1.0")
-	resp, err := hc.Do(req)
-	if err != nil {
-		return nil, err
+	resp, derr := hc.Do(req)
+	if derr != nil {
+		return nil, "", nil, derr
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, "", nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	var res struct {
 		Events []struct {
@@ -323,11 +448,10 @@ func fetchHistoryEvents(ctx context.Context, hc *http.Client, family bool, limit
 			Text string `json:"text"`
 		} `json:"events"`
 	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if json.Unmarshal(body, &res) != nil {
-		return nil, fmt.Errorf("history parse error")
+		return nil, "", nil, fmt.Errorf("history parse error")
 	}
-	out := make([]string, 0, limit)
 	for _, ev := range res.Events {
 		if ev.Year <= 0 || strings.TrimSpace(ev.Text) == "" {
 			continue
@@ -336,15 +460,47 @@ func fetchHistoryEvents(ctx context.Context, hc *http.Client, family bool, limit
 			continue
 		}
 		line := fmt.Sprintf("%d год: %s", ev.Year, strings.TrimSpace(ev.Text))
-		if isSeenAndMark("hist:" + line) {
+		sk := "hist:" + line
+		if isSeen(sk) {
 			continue
 		}
-		out = append(out, line)
-		if len(out) >= limit {
+		events = append(events, line)
+		seenKeys = append(seenKeys, sk)
+		if len(events) >= histLimit {
 			break
 		}
 	}
-	return out, nil
+
+	// Also try Wikipedia featured "Знаете ли вы?" for a fresh verifiable fact
+	fu := fmt.Sprintf("https://ru.wikipedia.org/api/rest_v1/feed/featured/%04d/%02d/%02d", now.Year(), int(now.Month()), now.Day())
+	freq, _ := http.NewRequestWithContext(ctx, http.MethodGet, fu, nil)
+	freq.Header.Set("User-Agent", "ytm-mcp-smart/1.0")
+	if fresp, ferr := hc.Do(freq); ferr == nil {
+		defer fresp.Body.Close()
+		if fresp.StatusCode == http.StatusOK {
+			var feat struct {
+				DYK []struct {
+					Text string `json:"text"`
+				} `json:"dyk"`
+			}
+			fb, _ := io.ReadAll(io.LimitReader(fresp.Body, 1<<20))
+			if json.Unmarshal(fb, &feat) == nil {
+				for _, d := range feat.DYK {
+					txt := cleanHTMLSummary(d.Text, 180)
+					if txt == "" || (family && !isFamilySafe(txt)) {
+						continue
+					}
+					sk := "fact:" + txt
+					if !isSeen(sk) {
+						wikiFact = txt
+						seenKeys = append(seenKeys, sk)
+						break
+					}
+				}
+			}
+		}
+	}
+	return events, wikiFact, seenKeys, nil
 }
 
 var verifiedFacts = []string{
@@ -356,6 +512,14 @@ var verifiedFacts = []string{
 	"Пчёлы умеют считать до четырёх и распознавать человеческие лица.",
 	"Эйфелева башня летом в жару становится выше примерно на 15 сантиметров из-за теплового расширения металла.",
 	"Самая глубокая точка Мирового океана — Бездна Челленджера в Марианской впадине, почти 11 километров.",
+	"У жирафа столько же шейных позвонков, сколько и у человека — семь, только каждый намного длиннее.",
+	"Колибри — единственная птица, способная уверенно летать задом наперёд.",
+	"Мёд практически не портится: археологи находили съедобный мёд в древнеегипетских гробницах.",
+	"Молния нагревает воздух вокруг себя примерно до 30 000 градусов — в пять раз горячее поверхности Солнца.",
+	"Улитка может спать до трёх лет, если вокруг слишком сухо или холодно.",
+	"Свет от Солнца до Земли доходит примерно за 8 минут и 20 секунд.",
+	"Белые медведи на самом деле имеют чёрную кожу, а их шерсть полая и прозрачная.",
+	"Самая большая пустыня на Земле — Антарктида, потому что пустыней называют любую область с крайне малым количеством осадков.",
 }
 
 var wisdomQuotes = []string{
@@ -367,20 +531,33 @@ var wisdomQuotes = []string{
 	"Учиться новому никогда не поздно и всегда интересно.",
 	"Порядок в делах начинается с ясной первой цели на день.",
 	"Улыбка — самый короткий путь к хорошему разговору.",
+	"Кто не боится задавать вопросы, тот быстрее находит ответы.",
+	"Забота о близких делает любой день по-настоящему удачным.",
+	"Настоящая сила — в спокойствии и доброжелательности.",
+	"Каждый новый день приносит шанс узнать что-то удивительное.",
+	"Даже самая длинная дорога начинается с первого шага.",
+	"Умение слушать ценится не меньше умения говорить.",
+	"Благодарность за простые вещи делает жизнь богаче.",
+	"Доброе дело, сделанное с утра, заряжает энергией на весь день.",
 }
 
-func pickFreshFromBank(prefix string, bank []string) string {
+func pickFreshFromBank(prefix string, bank []string) (string, string) {
 	for _, item := range bank {
-		if !isSeenAndMark(prefix + ":" + item) {
-			return item
+		sk := prefix + ":" + item
+		if !isSeen(sk) {
+			return item, sk
 		}
 	}
-	return bank[int(time.Now().Unix())%len(bank)]
+	item := bank[int(time.Now().Unix())%len(bank)]
+	return item, prefix + ":" + item
 }
 
 func handleMorningConfig(rawArgs json.RawMessage) any {
 	var args struct {
 		City         *string  `json:"city"`
+		Lat          *float64 `json:"lat"`
+		Lon          *float64 `json:"lon"`
+		Timezone     *string  `json:"timezone"`
 		Topics       []string `json:"topics"`
 		RSSURLs      []string `json:"rss_urls"`
 		AddRSSURL    *string  `json:"add_rss_url"`
@@ -393,16 +570,41 @@ func handleMorningConfig(rawArgs json.RawMessage) any {
 	cfg := loadMorningConfig()
 	if args.City != nil && strings.TrimSpace(*args.City) != "" {
 		cfg.City = strings.TrimSpace(*args.City)
+		if args.Lat == nil && args.Lon == nil {
+			cfg.Lat, cfg.Lon = 0, 0
+		}
 		_ = os.Remove(geoCacheFile)
+	}
+	if args.Lat != nil {
+		cfg.Lat = *args.Lat
+	}
+	if args.Lon != nil {
+		cfg.Lon = *args.Lon
+	}
+	if args.Timezone != nil && strings.TrimSpace(*args.Timezone) != "" {
+		cfg.Timezone = strings.TrimSpace(*args.Timezone)
 	}
 	if len(args.Topics) > 0 {
 		cfg.Topics = args.Topics
 	}
 	if args.RSSURLs != nil {
-		cfg.RSSURLs = args.RSSURLs
+		valid := make([]string, 0, maxCustomRSS)
+		for _, u := range args.RSSURLs {
+			if validateRSSURL(u) == nil && len(valid) < maxCustomRSS {
+				valid = append(valid, strings.TrimSpace(u))
+			}
+		}
+		cfg.RSSURLs = valid
 	}
 	if args.AddRSSURL != nil && strings.TrimSpace(*args.AddRSSURL) != "" {
-		cfg.RSSURLs = append(cfg.RSSURLs, strings.TrimSpace(*args.AddRSSURL))
+		u := strings.TrimSpace(*args.AddRSSURL)
+		if err := validateRSSURL(u); err != nil {
+			return map[string]any{"status": "error", "error": err.Error()}
+		}
+		if len(cfg.RSSURLs) >= maxCustomRSS {
+			return map[string]any{"status": "error", "error": "max 5 custom RSS URLs allowed"}
+		}
+		cfg.RSSURLs = append(cfg.RSSURLs, u)
 	}
 	if args.Duration != nil && (*args.Duration == "short" || *args.Duration == "medium" || *args.Duration == "long") {
 		cfg.Duration = *args.Duration
@@ -433,6 +635,7 @@ func handleMorningBriefing(rawArgs json.RawMessage) any {
 	cfg := loadMorningConfig()
 	if strings.TrimSpace(args.City) != "" {
 		cfg.City = strings.TrimSpace(args.City)
+		cfg.Lat, cfg.Lon = 0, 0
 	}
 	if strings.TrimSpace(args.MusicQuery) != "" {
 		cfg.MusicQuery = strings.TrimSpace(args.MusicQuery)
@@ -458,17 +661,19 @@ func handleMorningBriefing(rawArgs json.RawMessage) any {
 
 	var mu sync.Mutex
 	var weather map[string]any
-	var news []string
+	var news []newsItem
 	var history []string
+	var wikiFact string
+	var toMark []string
 	var failed []string
 	var musicTrack Track
 	var wg sync.WaitGroup
 
-	// 1. Weather (by explicit city, full day)
+	// 1. Weather (by explicit coords or city, full day)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		w, err := fetchWeather(ctx, hc, cfg.City)
+		w, err := fetchWeather(ctx, hc, cfg)
 		mu.Lock()
 		defer mu.Unlock()
 		if err != nil {
@@ -480,9 +685,9 @@ func handleMorningBriefing(rawArgs json.RawMessage) any {
 
 	// 2. Topics / RSS feeds in parallel
 	topicFeedMap := map[string]struct{ url, label string }{
-		"news":    {"https://lenta.ru/rss/news", "Новости"},
+		"news":    {"https://tass.ru/rss/v2.xml", "Новости"},
 		"tech":    {"https://habr.com/ru/rss/news/", "Технологии"},
-		"science": {"https://nplus1.ru/rss", "Наука"},
+		"science": {"https://lenta.ru/rss/news", "Главное"},
 		"sport":   {"https://lenta.ru/rss/news/sport", "Спорт"},
 	}
 	wantHistory := false
@@ -507,7 +712,10 @@ func handleMorningBriefing(rawArgs json.RawMessage) any {
 			}(f.url, f.label)
 		}
 	}
-	for _, cu := range cfg.RSSURLs {
+	for i, cu := range cfg.RSSURLs {
+		if i >= maxCustomRSS {
+			break
+		}
 		wg.Add(1)
 		go func(u string) {
 			defer wg.Done()
@@ -522,23 +730,27 @@ func handleMorningBriefing(rawArgs json.RawMessage) any {
 		}(cu)
 	}
 
-	// 3. Wikipedia OnThisDay history
-	if wantHistory && histLimit > 0 {
+	// 3. Wikipedia OnThisDay history + Featured DYK fact
+	if wantHistory || histLimit >= 0 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			evs, err := fetchHistoryEvents(ctx, hc, cfg.FamilyMode, histLimit)
+			evs, wfact, keys, err := fetchHistoryAndFact(ctx, hc, cfg.FamilyMode, max(1, histLimit))
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
 				failed = append(failed, "history")
 			} else {
-				history = evs
+				if histLimit > 0 {
+					history = evs
+				}
+				wikiFact = wfact
+				toMark = append(toMark, keys...)
 			}
 		}()
 	}
 
-	// 4. Morning music candidate (NO fixed sleep; quasar-bridge triggers after TTS!)
+	// 4. Morning music candidate (launched via ytm-mcp after TTS!)
 	if shouldPlay {
 		wg.Add(1)
 		go func() {
@@ -546,7 +758,7 @@ func handleMorningBriefing(rawArgs json.RawMessage) any {
 			if tracks, err := searchTracks(cfg.MusicQuery); err == nil && len(tracks) > 0 {
 				ranked := rankCandidates(tracks, cfg.MusicQuery, "music", getExcludedSet(nil))
 				for _, r := range ranked {
-					if !isSeenAndMark("music:" + r.Track.ID) {
+					if !isSeen("music:" + r.Track.ID) {
 						musicTrack = r.Track
 						break
 					}
@@ -559,13 +771,41 @@ func handleMorningBriefing(rawArgs json.RawMessage) any {
 	}
 
 	wg.Wait()
-	fact := pickFreshFromBank("fact", verifiedFacts)
-	wisdom := pickFreshFromBank("wisdom", wisdomQuotes)
-	logLine(fmt.Sprintf("morning_briefing city=%q dur=%s news=%d hist=%d failed=%v music=%s",
-		cfg.City, cfg.Duration, len(news), len(history), failed, musicTrack.ID))
+
+	// Cap news to 3 concise items & mark ONLY actually returned items as seen
+	if len(news) > 3 && cfg.Duration != "long" {
+		news = news[:3]
+	}
+	for _, n := range news {
+		toMark = append(toMark, n.seenKey)
+	}
+	fact := wikiFact
+	if fact == "" {
+		f, fkey := pickFreshFromBank("fact", verifiedFacts)
+		fact = f
+		toMark = append(toMark, fkey)
+	}
+	wisdom, wkey := pickFreshFromBank("wisdom", wisdomQuotes)
+	toMark = append(toMark, wkey)
+	if musicTrack.ID != "" {
+		toMark = append(toMark, "music:"+musicTrack.ID)
+	}
+
+	status := "ok"
+	if weather == nil && len(news) == 0 && len(history) == 0 {
+		status = "error"
+	} else if len(failed) > 0 {
+		status = "partial"
+	}
+	if status != "error" {
+		markSeenBatch(toMark)
+	}
+
+	logLine(fmt.Sprintf("morning_briefing status=%s city=%q dur=%s news=%d hist=%d failed=%v music=%s",
+		status, cfg.City, cfg.Duration, len(news), len(history), failed, musicTrack.ID))
 
 	return map[string]any{
-		"status":           "ok",
+		"status":           status,
 		"duration_mode":    cfg.Duration,
 		"family_mode":      cfg.FamilyMode,
 		"weather":          weather,

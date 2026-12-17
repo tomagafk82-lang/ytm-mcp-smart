@@ -6,12 +6,12 @@ All on-device measurements were recorded on a rooted **Yandex Station Mini 2** (
 
 ## 1. Resource Footprint (with AirPlay PCM Embedded)
 
-| Component / Metric | Original (`quasar-bridge v0.8.2` + `ytm-mcp`) | **YTM MCP Smart (`v1.0.0-rc.3`)** | Delta |
+| Component / Metric | Original (`quasar-bridge v0.8.2` + `ytm-mcp`) | **YTM MCP Smart (`v1.0.0-rc.4`)** | Delta |
 | :--- | :---: | :---: | :---: |
-| `quasar-bridge` (UPX 5.2.1 + AirPlay PCM) | `9,480,694` B | `9,551,718` B | `+71 KB` (adds native Copilot + guards) |
-| `ytm-mcp` (UPX 5.2.1) | `7,733,408` B | `1,106,432` B | **`-6,626,976` B (-85.7%, ~7× smaller)** |
-| **Combined binary footprint** | `17,214,102` B | **`10,658,150` B** | **`-6,555,952` B (-38.1%)** |
-| **`quasar-bridge` RAM (`VmRSS`)** | `41,996 kB` | **`35,336 kB`** | **`-6,660 kB` (-15.9%)** |
+| `quasar-bridge` (UPX 5.2.1 + AirPlay PCM) | `9,480,694` B | `~9,551,718` B | `+71 KB` (adds Copilot + TTS sync + guards) |
+| `ytm-mcp` (UPX 5.2.1 + Morning Show TLS/RSS) | `7,733,408` B | `2,619,516` B | **`-5,113,892` B (-66.1%, ~3× smaller)** |
+| **Combined binary footprint** | `17,214,102` B | **`~12,171,234` B** | **`-5,042,868` B (-29.3%)** |
+| **`quasar-bridge` RAM (`VmRSS`)** | `41,996 kB` | **`35,072–39,168 kB`** | **`-6.7% to -16.5%`** |
 
 ---
 

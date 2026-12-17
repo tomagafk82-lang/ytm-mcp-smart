@@ -87,6 +87,7 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 	count := 0
 	seen := map[string]bool{}
 	pendingMorningTrackID := ""
+	pendingMorningPlayTool := ""
 	prefetch := true
 	if policy, ok := a.Client.(interface{ AllowsToolPrefetch() bool }); ok {
 		prefetch = policy.AllowsToolPrefetch()
@@ -121,6 +122,13 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 				if payload := parseToolPayload(result.Content); payload != nil {
 					if tid, ok := payload["pending_music_id"].(string); ok && strings.TrimSpace(tid) != "" {
 						pendingMorningTrackID = strings.TrimSpace(tid)
+						for _, def := range a.Tools.Definitions() {
+							dn := strings.ToLower(def.Function.Name)
+							if dn == "play_music" || (strings.HasPrefix(dn, "mcp__") && strings.Contains(dn, "play_music")) {
+								pendingMorningPlayTool = def.Function.Name
+								break
+							}
+						}
 					}
 				}
 			} else if isPlaybackTool(call.Function.Name) {
@@ -172,8 +180,26 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 				continue
 			}
 			finalAns := strings.TrimSpace(msg.Content)
-			if pendingMorningTrackID != "" {
-				ScheduleMorningMusic(pendingMorningTrackID, finalAns)
+			if pendingMorningTrackID != "" && pendingMorningPlayTool != "" {
+				reqTag := ""
+				if MorningRequestTag != nil {
+					reqTag = MorningRequestTag(ctx)
+				}
+				baseTools := local.Tools
+				playToolName := pendingMorningPlayTool
+				ScheduleMorningMusic(reqTag, pendingMorningTrackID, finalAns, func(playCtx context.Context, tid string) error {
+					tset := baseTools
+					if f, ok := baseTools.(interface {
+						ForRequest(context.Context) (Toolset, func())
+					}); ok {
+						var cl func()
+						tset, cl = f.ForRequest(playCtx)
+						defer cl()
+					}
+					args, _ := json.Marshal(map[string]string{"track_id": tid})
+					_, perr := tset.Call(playCtx, playToolName, string(args))
+					return perr
+				})
 			}
 			return finalAns, nil
 		}
@@ -215,6 +241,13 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 				if payload := parseToolPayload(result.Content); payload != nil {
 					if tid, ok := payload["pending_music_id"].(string); ok && strings.TrimSpace(tid) != "" {
 						pendingMorningTrackID = strings.TrimSpace(tid)
+						for _, def := range a.Tools.Definitions() {
+							dn := strings.ToLower(def.Function.Name)
+							if dn == "play_music" || (strings.HasPrefix(dn, "mcp__") && strings.Contains(dn, "play_music")) {
+								pendingMorningPlayTool = def.Function.Name
+								break
+							}
+						}
 					}
 				}
 			} else if isPlaybackTool(call.Function.Name) {

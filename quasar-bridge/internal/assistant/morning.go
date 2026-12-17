@@ -3,19 +3,21 @@ package assistant
 import (
 	"context"
 	"log/slog"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 )
 
-const ytmAliceBinPath = "/data/yam/bin/ytm-alice"
+// MorningRequestTag extracts the native request tag from context when wired by main.
+var MorningRequestTag func(context.Context) string
 
 type pendingMorning struct {
-	trackID string
-	timer   *time.Timer
-	done    bool
+	requestTag string
+	trackID    string
+	playFn     func(context.Context, string) error
+	timer      *time.Timer
+	done       bool
 }
 
 var (
@@ -23,11 +25,11 @@ var (
 	morningPending *pendingMorning
 )
 
-// ScheduleMorningMusic arms playback of trackID after TTS finishes (via native
-// RequestStat finished_reported) or an adaptive speech-duration fallback.
-func ScheduleMorningMusic(trackID, answerText string) {
+// ScheduleMorningMusic arms playback of trackID after TTS finishes for requestTag
+// (via native RequestStat finished_reported) or an adaptive speech-duration fallback.
+func ScheduleMorningMusic(reqTag, trackID, answerText string, playFn func(context.Context, string) error) {
 	trackID = strings.TrimSpace(trackID)
-	if trackID == "" {
+	if trackID == "" || playFn == nil {
 		return
 	}
 	CancelMorningMusic("replaced")
@@ -42,22 +44,29 @@ func ScheduleMorningMusic(trackID, answerText string) {
 	}
 
 	morningMu.Lock()
-	p := &pendingMorning{trackID: trackID}
+	p := &pendingMorning{
+		requestTag: reqTag,
+		trackID:    trackID,
+		playFn:     playFn,
+	}
 	p.timer = time.AfterFunc(time.Duration(sec)*time.Second, func() {
 		triggerMorningPlayback(p, "adaptive_fallback")
 	})
 	morningPending = p
 	morningMu.Unlock()
-	slog.Info("morning_music_scheduled", "track_id", trackID, "fallback_sec", sec)
+	slog.Info("morning_music_scheduled", "request", reqTag, "track_id", trackID, "fallback_sec", sec)
 }
 
-// NotifyTTSFinished triggers any pending morning music as soon as the speaker
-// reports OnSoundPlayerEndTime / OnPlayerEnd, or cancels on error/cancel.
-func NotifyTTSFinished(requestTag string, finished bool, canceled bool) {
+// NotifyTTSFinished triggers pending morning music only when requestTag matches
+// the armed request (preventing late or unrelated RequestStat events from misfiring).
+func NotifyTTSFinished(reqTag string, finished bool, canceled bool) {
 	morningMu.Lock()
 	p := morningPending
 	morningMu.Unlock()
 	if p == nil {
+		return
+	}
+	if p.requestTag != "" && reqTag != p.requestTag {
 		return
 	}
 	if canceled {
@@ -65,7 +74,7 @@ func NotifyTTSFinished(requestTag string, finished bool, canceled bool) {
 		return
 	}
 	if finished {
-		slog.Info("morning_tts_finished_signal", "request", requestTag)
+		slog.Info("morning_tts_finished_signal", "request", reqTag)
 		triggerMorningPlayback(p, "native_request_stat")
 	}
 }
@@ -99,13 +108,13 @@ func triggerMorningPlayback(target *pendingMorning, source string) {
 	}
 	morningPending = nil
 	tid := target.trackID
+	fn := target.playFn
 	morningMu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, ytmAliceBinPath, "--json", "play", "https://music.youtube.com/watch?v="+tid).CombinedOutput()
-	if err != nil {
-		slog.Warn("morning_music_play_failed", "track_id", tid, "source", source, "error", err, "out", strings.TrimSpace(string(out)))
+	if err := fn(ctx, tid); err != nil {
+		slog.Warn("morning_music_play_failed", "track_id", tid, "source", source, "error", err)
 		return
 	}
 	slog.Info("morning_music_started", "track_id", tid, "source", source)
