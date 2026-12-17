@@ -133,6 +133,13 @@ func (n *Native) Close() {
 	n.mu.Unlock()
 	n.wg.Wait()
 }
+var (
+	// OnTTSPlaybackStatus is notified when the speaker reports RequestStat for TTS playback.
+	OnTTSPlaybackStatus func(requestTag string, finished bool, canceled bool)
+	// OnNewVoiceRequest is notified when a new user input arrives on the speaker.
+	OnNewVoiceRequest func()
+)
+
 func (n *Native) Client(ctx context.Context, k websocket.MessageType, data []byte) error {
 	if err := n.ctx.Err(); err != nil {
 		return err
@@ -158,7 +165,11 @@ func (n *Native) Client(ctx context.Context, k websocket.MessageType, data []byt
 		}
 		timestamps := stat.GetTimestamps()
 		reported := func(value string) bool { return value != "" && value != "0" }
-		slog.Info("native_playback_status", "request", requestTag(stat.GetRequestMessageId()), "error_class", kind, "playback_reported", reported(timestamps.GetOnSoundPlayerBeginTime()) || reported(timestamps.GetOnPlayerBegin()), "finished_reported", reported(timestamps.GetOnSoundPlayerEndTime()) || reported(timestamps.GetOnPlayerEnd()))
+		fin := reported(timestamps.GetOnSoundPlayerEndTime()) || reported(timestamps.GetOnPlayerEnd())
+		slog.Info("native_playback_status", "request", requestTag(stat.GetRequestMessageId()), "error_class", kind, "playback_reported", reported(timestamps.GetOnSoundPlayerBeginTime()) || reported(timestamps.GetOnPlayerBegin()), "finished_reported", fin)
+		if OnTTSPlaybackStatus != nil {
+			OnTTSPlaybackStatus(requestTag(stat.GetRequestMessageId()), fin, kind == "canceled")
+		}
 	}
 	var req *request.TAliceRequestProto
 	switch f.Kind() {
@@ -173,6 +184,9 @@ func (n *Native) Client(ctx context.Context, k websocket.MessageType, data []byt
 		return n.up(ctx, k, data)
 	}
 	if req != nil {
+		if OnNewVoiceRequest != nil {
+			OnNewVoiceRequest()
+		}
 		id := e.GetHeader().GetMessageId()
 		if id == "" {
 			return n.up(ctx, k, data)

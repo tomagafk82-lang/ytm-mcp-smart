@@ -63,6 +63,7 @@
 - **Музыка, сказки, аудиокниги (`play_music`):** `query`, `track_id`, `content_type` (`auto`, `music`, `fairy_tale`, `audiobook`), `exclude_current`, `exclude_ids`.
 - **Управление воспроизведением (`control_playback`):** `pause`, `resume`, `stop`, `next`, `previous`, `like`, `dislike`, `repeat`, `repeat-off`, `shuffle-on`, `shuffle-off`, `seek` (`seconds`).
 - **Статус (`now_playing`):** возвращает `id`, `title`, `artists`, `duration`, `position` и `status`.
+- **Персонализируемое Утреннее шоу (`morning_briefing`, `morning_config`):** по команде *«Доброе утро»* — прогноз погоды на весь день (по явно заданному городу, без привязки к IP), параллельные RSS-ленты (`Новости`, `Наука`, `Технологии`, `Спорт` + свои RSS), исторические события из Википедии, проверяемые факты и мудрость дня, семейный фильтр, защита от повторов и запуск музыки по завершении TTS (`RequestStat` `finished_reported` + адаптивный fallback, мгновенная отмена по *«Стоп»*). Настройка голосом: *«Настрой утреннее шоу: город Казань, темы наука и спорт»*.
 - **Совместимость:** `ytm-mcp` работает по стандартному протоколу MCP (`stdio`) и совместим **как** с нашим доработанным `quasar-bridge`, **так и** с оригинальным [`skrashevich/quasar-bridge`](https://github.com/skrashevich/quasar-bridge) (режим `YTM_ONLY=1`).
 
 ### Предварительные требования

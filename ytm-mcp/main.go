@@ -520,6 +520,35 @@ func toolDefinitions() []map[string]any {
 				"properties": map[string]any{},
 			},
 		},
+		{
+			"name":        "morning_briefing",
+			"description": "Get full-day weather for configured city, multi-source news (news/science/tech/sport), historical events, verifiable fact, wisdom, and pick morning music (played automatically after TTS finishes).",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"city":        map[string]any{"type": "string", "description": "Optional city override"},
+					"music_query": map[string]any{"type": "string", "description": "Optional morning music query override"},
+					"play_music":  map[string]any{"type": "boolean", "description": "Play morning music after briefing"},
+				},
+			},
+		},
+		{
+			"name":        "morning_config",
+			"description": "Configure Morning Show preferences by voice: city, topics (news, science, tech, sport, history), rss_urls/add_rss_url, duration (short/medium/long), family_mode, music_query, music_enabled.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"city":          map[string]any{"type": "string"},
+					"topics":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"rss_urls":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"add_rss_url":   map[string]any{"type": "string"},
+					"duration":      map[string]any{"type": "string", "enum": []string{"short", "medium", "long"}},
+					"family_mode":   map[string]any{"type": "boolean", "description": "Only set when user explicitly asks to enable or disable family mode"},
+					"music_query":   map[string]any{"type": "string"},
+					"music_enabled": map[string]any{"type": "boolean"},
+				},
+			},
+		},
 	}
 }
 
@@ -573,6 +602,10 @@ func main() {
 				payload = handleControlPlayback(call.Arguments)
 			case "now_playing":
 				payload = handleNowPlaying()
+			case "morning_briefing":
+				payload = handleMorningBriefing(call.Arguments)
+			case "morning_config":
+				payload = handleMorningConfig(call.Arguments)
 			default:
 				payload = map[string]any{"status": "error", "error": "unknown tool: " + call.Name}
 			}

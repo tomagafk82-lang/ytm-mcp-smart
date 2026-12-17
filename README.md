@@ -63,6 +63,7 @@ Instead of blindly playing the first YouTube search result (often a remix, karao
 - **Music & Audiobooks (`play_music`):** `query`, `track_id`, `content_type` (`auto`, `music`, `fairy_tale`, `audiobook`), `exclude_current`, `exclude_ids`.
 - **Playback Control (`control_playback`):** `pause`, `resume`, `stop`, `next`, `previous`, `like`, `dislike`, `repeat`, `repeat-off`, `shuffle-on`, `shuffle-off`, `seek` (`seconds`).
 - **Status (`now_playing`):** returns current `id`, `title`, `artists`, `duration`, `position`, and `status`.
+- **Personalized Morning Show (`morning_briefing`, `morning_config`):** say *"Доброе утро"* for full-day weather (by explicitly configured city, not IP), parallel RSS news (`news`, `science`, `tech`, `sport`, plus custom RSS URLs), Wikipedia *On This Day* history, verifiable facts & wisdom, family-mode filtering, anti-repeat memory, and TTS-synced music playback (triggered on native `RequestStat` `finished_reported` with adaptive length fallback, canceled immediately by *"Стоп"*). Voice-configurable via *"Настрой утреннее шоу: город Казань, темы наука и спорт"*.
 - **Compatibility:** `ytm-mcp` speaks standard MCP over `stdio` and works **both** with our patched `quasar-bridge` **and** with the unmodified upstream [`skrashevich/quasar-bridge`](https://github.com/skrashevich/quasar-bridge) (`--ytm-only` mode).
 
 ### Prerequisites

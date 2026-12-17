@@ -2,6 +2,11 @@
 
 All notable changes to **YTM MCP Smart** are documented in this file.
 
+## [Unreleased / main]
+
+### Added
+- **Personalized Morning Show (`morning_briefing`, `morning_config`):** full-day Open-Meteo weather by explicit city (not IP), parallel RSS feeds (`news`, `science`, `tech`, `sport`, custom URLs), Wikipedia OnThisDay history, verifiable facts & wisdom, family-mode filtering, anti-repeat memory, voice configuration (`/data/opt/ytm-morning-config.json`), and TTS-synced music playback via `quasar-bridge` `RequestStat` (`OnSoundPlayerEndTime`/`OnPlayerEnd`) + adaptive fallback + instant cancel on `"Стоп"`.
+
 ## [v1.0.0-rc.3] - 2026-12-16 (Pre-release)
 
 ### Fixed & Improved

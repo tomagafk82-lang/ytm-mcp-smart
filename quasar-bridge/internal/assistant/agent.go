@@ -86,6 +86,7 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 	messages = append([]llm.Message{{Role: "system", Content: system}}, conversation...)
 	count := 0
 	seen := map[string]bool{}
+	pendingMorningTrackID := ""
 	prefetch := true
 	if policy, ok := a.Client.(interface{ AllowsToolPrefetch() bool }); ok {
 		prefetch = policy.AllowsToolPrefetch()
@@ -115,6 +116,15 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 			result, err := a.execute(ctx, call, historyRead, "context")
 			if err != nil {
 				return "", err
+			}
+			if strings.Contains(strings.ToLower(call.Function.Name), "morning_briefing") {
+				if payload := parseToolPayload(result.Content); payload != nil {
+					if tid, ok := payload["pending_music_id"].(string); ok && strings.TrimSpace(tid) != "" {
+						pendingMorningTrackID = strings.TrimSpace(tid)
+					}
+				}
+			} else if isPlaybackTool(call.Function.Name) {
+				CancelMorningMusic("playback_command")
 			}
 			messages = append(messages, llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{call}}, result)
 			if function.Name == "check_quasar_bridge_update" && update.IsCheckRequest(user) {
@@ -161,7 +171,11 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 				})
 				continue
 			}
-			return strings.TrimSpace(msg.Content), nil
+			finalAns := strings.TrimSpace(msg.Content)
+			if pendingMorningTrackID != "" {
+				ScheduleMorningMusic(pendingMorningTrackID, finalAns)
+			}
+			return finalAns, nil
 		}
 		if len(tools) == 0 || len(msg.ToolCalls) > a.MaxCalls-count {
 			return "", errors.New("assistant tool call budget exceeded")
@@ -196,6 +210,15 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 			}
 			if err != nil {
 				return "", err
+			}
+			if strings.Contains(strings.ToLower(call.Function.Name), "morning_briefing") {
+				if payload := parseToolPayload(result.Content); payload != nil {
+					if tid, ok := payload["pending_music_id"].(string); ok && strings.TrimSpace(tid) != "" {
+						pendingMorningTrackID = strings.TrimSpace(tid)
+					}
+				}
+			} else if isPlaybackTool(call.Function.Name) {
+				CancelMorningMusic("playback_command")
 			}
 			messages = append(messages, result)
 			count++

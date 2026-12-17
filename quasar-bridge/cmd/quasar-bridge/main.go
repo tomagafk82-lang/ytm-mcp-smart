@@ -166,6 +166,8 @@ func main() {
 		}
 		return
 	}
+	bridge.OnTTSPlaybackStatus = assistant.NotifyTTSFinished
+	bridge.OnNewVoiceRequest = func() { assistant.CancelMorningMusic("new_user_input") }
 	var clientCount, serverCount atomic.Int64
 	subscriptions := new(bridge.SubscriptionMonitor)
 	proxy := &bridge.Proxy{Subscriptions: subscriptions, Upstream: cfg.Upstream, Observer: func(direction string, kind websocket.MessageType, data []byte) {
