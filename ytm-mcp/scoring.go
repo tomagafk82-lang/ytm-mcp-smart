@@ -197,6 +197,37 @@ func scoreCandidate(tr Track, query, contentType string) ScoredTrack {
 		score += titleRatio + anyRatio
 		corePhrase := strings.Join(tokens, " ")
 		titleInQuery := len(strings.Fields(titleNorm)) >= 2 && len([]rune(titleNorm)) >= 6 && strings.Contains(corePhrase, titleNorm)
+
+		// Detect official YouTube Music catalog release where Artist field and Title field
+		// cleanly split the user's query (e.g. query "Найк Борзов Маленькая лошадка" ->
+		// Title "Лошадка", Artists "Найк Борзов"). Without this, fan uploads that cram
+		// "Artist - Title" into Title under a random uploader channel outscore studio tracks.
+		artistFieldTokens := coreTokens(tr.Artists)
+		titleFieldTokens := coreTokens(tr.Title)
+		artistFieldAllInQuery := len(artistFieldTokens) > 0
+		for _, at := range artistFieldTokens {
+			if !tokenMatches(corePhrase, at) {
+				artistFieldAllInQuery = false
+				break
+			}
+		}
+		titleFieldAllInQuery := len(titleFieldTokens) > 0
+		for _, tt := range titleFieldTokens {
+			if !tokenMatches(corePhrase, tt) {
+				titleFieldAllInQuery = false
+				break
+			}
+		}
+		officialCatalogMatch := artistFieldAllInQuery && titleFieldAllInQuery && artistHits > 0 && titleHits > 0
+		if officialCatalogMatch {
+			score += 45
+			reasons = append(reasons, "official_catalog_match")
+			if !strings.Contains(tr.Title, "(") && !strings.Contains(tr.Title, "[") {
+				score += 6
+				reasons = append(reasons, "clean_title")
+			}
+		}
+
 		if anyHits == 0 {
 			score -= 35
 			reasons = append(reasons, "no_query_match")
@@ -207,9 +238,11 @@ func scoreCandidate(tr Track, query, contentType string) ScoredTrack {
 			}
 			// Penalize missing query keywords on multi-word queries (e.g. "ария кощея сектор газа"
 			// must not give high confidence to "Ария царевны — Сектор газовой атаки" where "кощея" is missing),
-			// unless the entire multi-word track title is explicitly contained in a lyric query.
+			// unless the entire multi-word track title is explicitly contained in a lyric query
+			// or an official artist+title catalog release differs by only 1 extra descriptive word
+			// (e.g. "Найк Борзов Маленькая лошадка" -> official "Лошадка" by "Найк Борзов").
 			missing := len(tokens) - anyHits
-			if len(tokens) >= 3 && missing > 0 && !titleInQuery {
+			if len(tokens) >= 3 && missing > 0 && !titleInQuery && !(officialCatalogMatch && missing == 1) {
 				pen := missing * 15
 				if pen > 30 {
 					pen = 30
@@ -217,6 +250,12 @@ func scoreCandidate(tr Track, query, contentType string) ScoredTrack {
 				score -= pen
 				reasons = append(reasons, fmt.Sprintf("missing_%d", missing))
 			}
+		}
+		// Demote unofficial third-party fan/bootleg uploads ("Artist - Title" uploaded by an unrelated channel)
+		// so official catalog releases win, while still allowing Videos fallback when no official track exists.
+		if contentType == "music" && artistHits == 0 && artistNorm != "" && (strings.Contains(tr.Title, " - ") || strings.Contains(tr.Title, " — ")) {
+			score -= 15
+			reasons = append(reasons, "unofficial_upload")
 		}
 		// Artist-only or full-artist match (e.g. "Ария", "System of a Down", "Кино"):
 		// play a top hit by the requested artist immediately instead of asking which song
@@ -261,6 +300,18 @@ func scoreCandidate(tr Track, query, contentType string) ScoredTrack {
 			score -= 35
 			reasons = append(reasons, "derived:"+derived)
 			break
+		}
+	}
+
+	// Soft preference for studio originals over unrequested live/concert/club/acoustic recordings
+	if contentType == "music" {
+		qNormSoft := normalizeText(query)
+		for _, altVer := range []string{"live", "квартирник", "нашествие", "под гитару", "unplugged", "на флейте", "акустик", "фестивал", "клубн", "club mix", "punk rock", "нейрокавер"} {
+			if strings.Contains(combined, altVer) && !strings.Contains(qNormSoft, altVer) {
+				score -= 18
+				reasons = append(reasons, "alt_ver:"+altVer)
+				break
+			}
 		}
 	}
 

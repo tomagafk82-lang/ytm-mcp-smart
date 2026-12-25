@@ -267,8 +267,44 @@ func LooksLikeMusicIntent(text string) bool {
 	return false
 }
 
-// PrewarmYTMAsync fires a non-blocking prewarm_resolver hint to ytm-alice's
-// control socket when a voice request looks like music playback.
+// ExtractSpeculativeMusicQuery strips leading Russian playback command verbs
+// so ytm-alice can warm its search cache in parallel with LLM inference.
+// This never bypasses the LLM: if the LLM picks a different query or tool,
+// the cached lookup is simply unused.
+func ExtractSpeculativeMusicQuery(text string) string {
+	s := strings.TrimSpace(text)
+	if s == "" {
+		return ""
+	}
+	words := strings.Fields(s)
+	lead := map[string]bool{
+		"алиса": true, "пожалуйста": true, "включи": true, "включить": true,
+		"поставь": true, "поставить": true, "сыграй": true, "спой": true,
+		"песню": true, "песня": true, "трек": true, "музыку": true,
+		"музыка": true, "группу": true, "группа": true, "исполнителя": true,
+		"мне": true, "нам": true, "послушать": true,
+	}
+	i := 0
+	for i < len(words) {
+		clean := strings.ToLower(strings.Trim(words[i], ".,!?;:\"'«»-—"))
+		if lead[clean] {
+			i++
+			continue
+		}
+		break
+	}
+	if i >= len(words) {
+		return ""
+	}
+	out := strings.Trim(strings.Join(words[i:], " "), ".,!?;:")
+	if len([]rune(out)) < 2 || len([]rune(out)) > 80 {
+		return ""
+	}
+	return out
+}
+
+// PrewarmYTMAsync fires a non-blocking prewarm_resolver (+ speculative search cache)
+// hint to ytm-alice's control socket when a voice request looks like music playback.
 func PrewarmYTMAsync(text string) {
 	if !LooksLikeMusicIntent(text) {
 		return
@@ -277,10 +313,15 @@ func PrewarmYTMAsync(text string) {
 	if sock == "" {
 		sock = defaultYTMSockPath
 	}
+	specQuery := ExtractSpeculativeMusicQuery(text)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 		defer cancel()
 		y := &YTMPlayback{SockPath: sock}
-		_, _ = y.callSocket(ctx, map[string]any{"action": "prewarm_resolver"}, 250*time.Millisecond)
+		req := map[string]any{"action": "prewarm_resolver"}
+		if specQuery != "" {
+			req["query"] = specQuery
+		}
+		_, _ = y.callSocket(ctx, req, 250*time.Millisecond)
 	}()
 }

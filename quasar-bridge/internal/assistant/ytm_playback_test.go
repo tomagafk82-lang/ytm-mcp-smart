@@ -59,3 +59,20 @@ func TestLooksLikeMusicIntent(t *testing.T) {
 		}
 	}
 }
+
+func TestExtractSpeculativeMusicQuery(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"Включи Арию", "Арию"},
+		{"Алиса, пожалуйста включи песню Найк Борзов Маленькая лошадка", "Найк Борзов Маленькая лошадка"},
+		{"Поставь группу Кино Кукушка", "Кино Кукушка"},
+		{"Включи", ""},
+	}
+	for _, tc := range cases {
+		if got := ExtractSpeculativeMusicQuery(tc.in); got != tc.want {
+			t.Errorf("ExtractSpeculativeMusicQuery(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

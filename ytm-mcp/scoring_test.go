@@ -103,3 +103,21 @@ func TestRankCandidatesMissingKeywordAndVideosFallback(t *testing.T) {
 		t.Fatalf("expected Sector Gaza Kashchey video track to win with high confidence, got %+v", r2)
 	}
 }
+
+func TestRankCandidatesOfficialArtistBeatsFanUpload(t *testing.T) {
+	songs := []Track{
+		{ID: "TC7PBhupVMI", Title: "Лошадка (d.v.)", Artists: "Найк Борзов", DurationMS: 309000},
+		{ID: "rT95lxVbESU", Title: "Лошадка", Artists: "Найк Борзов", DurationMS: 346000},
+		{ID: "xgukWlYYGz0", Title: "Лошадка (Studio Unplugged Version)", Artists: "Найк Борзов", DurationMS: 346000},
+		{ID: "Y3uL66BnKQg", Title: "Найк Борзов - Маленькая лошадка", Artists: "returbia", DurationMS: 269000},
+		{ID: "f5tJ7GeIXoA", Title: "Найк Борзов - Лошадка (LIVE @ Авторадио)", Artists: "Авторадио", DurationMS: 297000},
+	}
+	ranked := rankCandidates(songs, "Найк Борзов Маленькая лошадка", "music", map[string]bool{})
+	if len(ranked) == 0 || ranked[0].Track.ID != "rT95lxVbESU" {
+		t.Fatalf("expected official studio 'Лошадка' by Найк Борзов to beat fan upload returbia, got %+v", ranked)
+	}
+	if confidenceLevel(ranked[0].Score) != "high" {
+		t.Fatalf("expected high confidence on official Songs match (avoids slow Videos fallback), got %s (score=%d reason=%s)",
+			confidenceLevel(ranked[0].Score), ranked[0].Score, ranked[0].Reason)
+	}
+}
