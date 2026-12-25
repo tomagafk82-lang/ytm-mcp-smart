@@ -24,7 +24,7 @@ jobs:
 
       - name: Run unit tests
         run: |
-          (cd quasar-bridge && go test ./internal/llm/... ./internal/assistant/... ./internal/copilot/... ./internal/chatgpt/...)
+          (cd quasar-bridge && go test ./internal/llm/... ./internal/assistant/... ./internal/copilot/... ./internal/chatgpt/... ./internal/playback/...)
           (cd ytm-mcp && go test -v ./...)
 
       - name: Install UPX 5.2.1

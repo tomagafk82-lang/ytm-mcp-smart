@@ -49,3 +49,20 @@ All on-device measurements were recorded on a rooted **Yandex Station Mini 2** (
 ### 6-Track Problematic Retest & 90s Continuous Playback
 - **6 previously problematic tracks** (`Красная Шапочка`, `Синий трактор`, `Фиксики Помогатор`, `Linkin Park Numb`, `Кукла колдуна`, `Белый бычок`): **`6 / 6`** transitioned to `playing`/`buffering` (`2155, 2214, 2780, 3526, 4731, 11385 ms`; **`p50 = 3,153 ms`**, **`p95 = 11,385 ms`**).
 - **90-second continuous playback (`Охотник`):** `t=5s` `pos=13088ms` → `t=45s` `pos=53096ms` → `t=90s` `pos=98083ms` (`status=playing`, 0 drops).
+
+---
+
+## 4. `v1.0.0-rc.5` / `v1.0.0-rc.6` Optimizations (2026-12-25)
+
+Measured live on **Yandex Station Mini 2** (`aarch64`, 238 MB RAM) after adding persistent MCP stdio pooling (`QUASAR_MCP_PERSISTENT=1`), direct Unix-socket IPC (`control.sock`), zero-LLM `YTMPlayback`, artist-anchored queues, and Videos fallback search:
+
+| Operation | Before (`rc.4` / cold CLI) | After (`rc.6`) | Notes |
+| :--- | :---: | :---: | :--- |
+| **Q&A with `gpt-4.1` (warm service)** | `~1.6–2.4 s` | **`0.93–1.62 s`** | Persistent MCP saves `+500–800 ms` spawn overhead per turn |
+| **Pause / Stop / Resume / What's Playing (active YTM)** | `1.5–2.5 s` *(via LLM)* | **`< 0.1 s`** | Handled directly by `YTMPlayback` (`route: "playback"`) without LLM |
+| **Idle Stop / Halt (timers / alarms)** | Routed to LLM | **`~0.3–0.5 s`** | Passes to native Yandex (`idle_stop_yandex`) when YTM is stopped |
+| **Artist-only query (*«Ария»*, *«System of a Down»*)** | Asked clarification / wrong `"System"` | **Immediate `high` (`score 72–82`)** | Plays top hit & queues artist tracks for *"Следующая"* |
+| **Next track (*«Следующая»*)** | `~5 s`, jumped to unrelated radio | **`~1.0 s` (same artist)** | Uses anchored `/tmp/ytm-mcp-queue.json` + background `prewarm_track` |
+| **Rare album (*«Ария Кощея Сектор Газа»*)** | Played wrong `"Ария царевны"` | **Original 1994 track (`score 98`)** | Missing-keyword penalty + `видео ` fallback search |
+| **Fresh uncached track (`ДДТ — Что такое осень`)** | `play_ms 5.1–6.4 s` | **`search 0.76 s` + `play 1.47 s`** | Measured with `control.sock` IPC + player-side persistent resolver & shared TLS pool |
+| **RAM (`quasar-bridge` `VmRSS`)** | `35–39 MB` | **`34.1–35.4 MB`** | With `GOGC=50`, `GOMEMLIMIT=32MiB`, and AirPlay PCM preserved |
