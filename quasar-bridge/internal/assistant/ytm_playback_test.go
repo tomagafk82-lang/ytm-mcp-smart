@@ -35,3 +35,27 @@ func TestYTMPlaybackDelegatesToActiveFallback(t *testing.T) {
 		t.Fatalf("unexpected fallback result: got=%q action=%q err=%v", got, fb.action, err)
 	}
 }
+
+func TestLooksLikeMusicIntent(t *testing.T) {
+	cases := []struct {
+		text string
+		want bool
+	}{
+		{"Включи Арию", true},
+		{"Поставь сказку про белого бычка", true},
+		{"Включи Буланова ясный мой свет", true},
+		{"Включи System of a Down", true},
+		{"Включи свет на кухне", false},
+		{"Включи чайник", false},
+		{"Поставь таймер на 5 минут", false},
+		{"Поставь будильник на 7 утра", false},
+		{"Который час", false},
+		{"Расскажи про космос", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		if got := LooksLikeMusicIntent(tc.text); got != tc.want {
+			t.Errorf("LooksLikeMusicIntent(%q) = %v, want %v", tc.text, got, tc.want)
+		}
+	}
+}

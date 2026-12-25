@@ -191,43 +191,109 @@ func runYTM(args ...string) ([]byte, error) {
 
 type statusResp struct {
 	State struct {
-		Status     string  `json:"status"`
-		Queue      []Track `json:"queue"`
-		Index      int     `json:"index"`
-		PositionMS int64   `json:"position_ms"`
+		Status        string  `json:"status"`
+		PlayerStarted bool    `json:"player_started"`
+		Queue         []Track `json:"queue"`
+		Index         int     `json:"index"`
+		PositionMS    int64   `json:"position_ms"`
+		Error         string  `json:"error"`
 	} `json:"state"`
 	Error string `json:"error"`
 }
 
-func currentTrack() (Track, string, int64) {
+func currentState() (Track, string, int64, bool, string) {
 	out, err := runYTM("status")
 	if err != nil {
-		return Track{}, "", 0
+		return Track{}, "", 0, false, ""
 	}
 	var st statusResp
 	if json.Unmarshal(out, &st) != nil {
-		return Track{}, "", 0
+		return Track{}, "", 0, false, ""
 	}
 	if st.State.Index >= 0 && st.State.Index < len(st.State.Queue) {
-		return st.State.Queue[st.State.Index], st.State.Status, st.State.PositionMS
+		return st.State.Queue[st.State.Index], st.State.Status, st.State.PositionMS, st.State.PlayerStarted, st.State.Error
 	}
-	return Track{}, st.State.Status, st.State.PositionMS
+	return Track{}, st.State.Status, st.State.PositionMS, st.State.PlayerStarted, st.State.Error
 }
 
-func waitForPlaying(expectedID string, maxWait time.Duration) (Track, string, int64, bool) {
+func currentTrack() (Track, string, int64) {
+	tr, st, pos, _, _ := currentState()
+	return tr, st, pos
+}
+
+func waitForPlaying(expectedID string, maxWait time.Duration) (Track, string, int64, bool, bool) {
 	deadline := time.Now().Add(maxWait)
 	for time.Now().Before(deadline) {
-		tr, st, pos := currentTrack()
-		// ytm-alice transitions status from "buffering" to "playing" only after
-		// GStreamer has opened the stream, decoded the header, and entered GST_STATE_PLAYING.
-		// Waiting for pos > 0 would add up to +1000ms waiting for the first 1Hz position tick.
+		tr, st, pos, started, errMsg := currentState()
+		if st == "error" && (expectedID == "" || tr.ID == expectedID || tr.ID == "") {
+			if errMsg != "" {
+				logLine(fmt.Sprintf("wait_err id=%s err=%q", expectedID, errMsg))
+			}
+			return tr, st, pos, false, false
+		}
+		// Return as soon as ytm-alice confirms resolve+probe succeeded and GStreamer
+		// process started, so Alice speaks immediately while GStreamer fills its buffer.
+		// Falls back transparently to st=="playing" with stock ytm-alice builds.
 		if st == "playing" && (expectedID == "" || tr.ID == expectedID) {
-			return tr, st, pos, true
+			return tr, st, pos, true, false
+		}
+		if st == "buffering" && started && (expectedID == "" || tr.ID == expectedID) {
+			return tr, st, pos, true, true
 		}
 		time.Sleep(80 * time.Millisecond)
 	}
-	tr, st, pos := currentTrack()
-	return tr, st, pos, st == "playing"
+	tr, st, pos, started, _ := currentState()
+	if st == "playing" {
+		return tr, st, pos, true, false
+	}
+	if st == "buffering" && started && (expectedID == "" || tr.ID == expectedID) {
+		return tr, st, pos, true, true
+	}
+	return tr, st, pos, false, false
+}
+
+func watchEarlyPlayback(expectedID string, fallbackQueue []Track) {
+	if expectedID == "" {
+		return
+	}
+	go func() {
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			time.Sleep(400 * time.Millisecond)
+			tr, st, _, _, errMsg := currentState()
+			if tr.ID != "" && tr.ID != expectedID {
+				return
+			}
+			switch st {
+			case "playing":
+				return
+			case "paused", "stopped", "":
+				return
+			case "error":
+				logLine(fmt.Sprintf("early_watchdog_err id=%s err=%q", expectedID, errMsg))
+				goto recoverTrack
+			}
+		}
+		{
+			tr, st, _, _, _ := currentState()
+			if st == "playing" || st == "paused" || st == "stopped" || (tr.ID != "" && tr.ID != expectedID) {
+				return
+			}
+			logLine(fmt.Sprintf("early_watchdog_timeout id=%s st=%s", expectedID, st))
+		}
+	recoverTrack:
+		addRejected(expectedID, "")
+		if len(fallbackQueue) == 0 {
+			return
+		}
+		cand := fallbackQueue[0]
+		rest := fallbackQueue[1:]
+		tr, _, ok, _, _, perr := playAndVerify(cand)
+		if perr == nil && ok {
+			saveQueue(tr.ID, rest)
+			logLine(fmt.Sprintf("early_watchdog_recovered old=%s new=%s title=%q", expectedID, tr.ID, tr.Title))
+		}
+	}()
 }
 
 type savedQueue struct {
@@ -275,7 +341,7 @@ func prewarmNextTrack(id string) {
 	}()
 }
 
-func playAndVerify(tr Track) (Track, int64, bool, int64, error) {
+func playAndVerify(tr Track) (Track, int64, bool, bool, int64, error) {
 	tPlay := time.Now()
 	url := "https://music.youtube.com/watch?v=" + tr.ID
 	ytmMu.Lock()
@@ -294,14 +360,14 @@ func playAndVerify(tr Track) (Track, int64, bool, int64, error) {
 		out, err = runYTM("play", url)
 	}
 	if err != nil {
-		return tr, 0, false, time.Since(tPlay).Milliseconds(), fmt.Errorf("%s", strings.TrimSpace(string(out)))
+		return tr, 0, false, false, time.Since(tPlay).Milliseconds(), fmt.Errorf("%s", strings.TrimSpace(string(out)))
 	}
-	cur, _, pos, ok := waitForPlaying(tr.ID, 8*time.Second)
+	cur, _, pos, ok, early := waitForPlaying(tr.ID, 8*time.Second)
 	playMS := time.Since(tPlay).Milliseconds()
 	if cur.ID != "" && cur.Title != "" {
 		tr = cur
 	}
-	return tr, pos, ok, playMS, nil
+	return tr, pos, ok, early, playMS, nil
 }
 
 func searchTracks(query string) ([]Track, error) {
@@ -333,7 +399,7 @@ func handlePlayMusic(rawArgs json.RawMessage) any {
 	tStart := time.Now()
 	_ = json.Unmarshal(rawArgs, &args)
 	if tid := strings.TrimSpace(args.TrackID); tid != "" {
-		tr, pos, ok, playMS, err := playAndVerify(Track{ID: tid})
+		tr, pos, ok, early, playMS, err := playAndVerify(Track{ID: tid})
 		if err != nil || !ok {
 			addRejected(tid, tr.Title)
 			msg := "failed to start playback"
@@ -342,7 +408,10 @@ func handlePlayMusic(rawArgs json.RawMessage) any {
 			}
 			return map[string]any{"status": "error", "error": msg, "confidence": "low"}
 		}
-		logLine(fmt.Sprintf("play_id id=%s title=%q pos=%d play_ms=%d", tid, tr.Title, pos, playMS))
+		if early {
+			watchEarlyPlayback(tid, nil)
+		}
+		logLine(fmt.Sprintf("play_id id=%s title=%q pos=%d early=%v play_ms=%d", tid, tr.Title, pos, early, playMS))
 		return map[string]any{"status": "playing", "id": tid, "title": tr.Title, "artists": tr.Artists, "duration": formatDuration(tr.DurationMS), "position_ms": pos, "confidence": "high", "play_ms": playMS}
 	}
 	if strings.TrimSpace(args.Query) == "" {
@@ -466,11 +535,12 @@ func handlePlayMusic(rawArgs json.RawMessage) any {
 	var posMS int64
 	var playMS int64
 	var started bool
+	var earlyStart bool
 	var lastErr error
 	chosenIdx := 0
 	for i := 0; i < len(ranked) && i < 3; i++ {
 		cand := ranked[i].Track
-		tr, pos, ok, pms, perr := playAndVerify(cand)
+		tr, pos, ok, early, pms, perr := playAndVerify(cand)
 		playMS += pms
 		if perr != nil || !ok {
 			lastErr = perr
@@ -481,6 +551,7 @@ func handlePlayMusic(rawArgs json.RawMessage) any {
 		played = tr
 		posMS = pos
 		started = true
+		earlyStart = early
 		chosenIdx = i
 		break
 	}
@@ -502,11 +573,14 @@ func handlePlayMusic(rawArgs json.RawMessage) any {
 		}
 	}
 	saveQueue(played.ID, queueRest)
+	if earlyStart {
+		watchEarlyPlayback(played.ID, queueRest)
+	}
 	if len(queueRest) > 0 {
 		prewarmNextTrack(queueRest[0].ID)
 	}
-	logLine(fmt.Sprintf("play q=%q ctype=%s id=%s title=%q artist=%q dur=%s pos=%dms score=%d conf=%s search_ms=%d rank_ms=%d play_ms=%d total_ms=%d",
-		q, ctype, played.ID, played.Title, played.Artists, formatDuration(played.DurationMS), posMS, best.Score, conf, searchMS, rankMS, playMS, time.Since(tStart).Milliseconds()))
+	logLine(fmt.Sprintf("play q=%q ctype=%s id=%s title=%q artist=%q dur=%s pos=%dms early=%v score=%d conf=%s search_ms=%d rank_ms=%d play_ms=%d total_ms=%d",
+		q, ctype, played.ID, played.Title, played.Artists, formatDuration(played.DurationMS), posMS, earlyStart, best.Score, conf, searchMS, rankMS, playMS, time.Since(tStart).Milliseconds()))
 
 	return map[string]any{
 		"status":       "playing",
@@ -550,13 +624,16 @@ func handleControlPlayback(rawArgs json.RawMessage) any {
 			for len(remaining) > 0 {
 				cand := remaining[0]
 				remaining = remaining[1:]
-				tr, pos, ok, _, perr := playAndVerify(cand)
+				tr, pos, ok, early, _, perr := playAndVerify(cand)
 				if perr == nil && ok {
 					saveQueue(tr.ID, remaining)
+					if early {
+						watchEarlyPlayback(tr.ID, remaining)
+					}
 					if len(remaining) > 0 {
 						prewarmNextTrack(remaining[0].ID)
 					}
-					logLine(fmt.Sprintf("control action=next artist_queue id=%s title=%q artist=%q pos=%d", tr.ID, tr.Title, tr.Artists, pos))
+					logLine(fmt.Sprintf("control action=next artist_queue id=%s title=%q artist=%q pos=%d early=%v", tr.ID, tr.Title, tr.Artists, pos, early))
 					return map[string]any{"status": "playing", "action": "next", "id": tr.ID, "title": tr.Title, "artists": tr.Artists, "position_ms": pos, "confidence": "high"}
 				}
 				addRejected(cand.ID, cand.Title)
@@ -566,9 +643,12 @@ func handleControlPlayback(rawArgs json.RawMessage) any {
 		// Fallback to ytm-alice's YouTube radio queue when our queue is exhausted or unrelated.
 		out, err := runYTM("next")
 		if err == nil {
-			tr, _, pos, ok := waitForPlaying("", 8*time.Second)
+			tr, _, pos, ok, early := waitForPlaying("", 8*time.Second)
 			if ok && tr.ID != cur.ID {
-				logLine(fmt.Sprintf("control action=next radio ok title=%q pos=%d", tr.Title, pos))
+				if early {
+					watchEarlyPlayback(tr.ID, nil)
+				}
+				logLine(fmt.Sprintf("control action=next radio ok title=%q pos=%d early=%v", tr.Title, pos, early))
 				return map[string]any{"status": "playing", "action": "next", "id": tr.ID, "title": tr.Title, "artists": tr.Artists, "position_ms": pos, "confidence": "high"}
 			}
 		}

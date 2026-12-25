@@ -85,6 +85,12 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 		}
 	}
 	messages = append([]llm.Message{{Role: "system", Content: system}}, conversation...)
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == "user" {
+			PrewarmYTMAsync(messages[i].Content)
+			break
+		}
+	}
 	count := 0
 	seen := map[string]bool{}
 	pendingMorningTrackID := ""

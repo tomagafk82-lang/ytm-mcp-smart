@@ -228,3 +228,59 @@ func (y *YTMPlayback) Control(ctx context.Context, action string) (string, error
 		return "", fmt.Errorf("unsupported direct playback action: %s", action)
 	}
 }
+
+var ytmMusicTriggers = []string{
+	"включ", "постав", "сыгра", "музык", "песн", "трек",
+	"сказк", "аудиокниг", "альбом", "плейлист", "послуш",
+	"слуша", "спой", "радио", "исполнит", "групп", "хит",
+}
+
+var ytmNonMusicDevices = []string{
+	"ламп", "люстр", "розетк", "чайник", "пылесос", "телевизор",
+	"кондиционер", "обогревател", "увлажнител", "штор", "таймер",
+	"будильник", "напоминан", "подсветк", "ночник", "вытяжк", "вентилятор",
+}
+
+// LooksLikeMusicIntent detects requests that are likely to invoke play_music,
+// so ytm-alice can warm up its QuickJS resolver and TV OAuth token in parallel
+// with LLM inference without changing routing decisions or keeping RAM warm at idle.
+func LooksLikeMusicIntent(text string) bool {
+	s := strings.ToLower(strings.TrimSpace(text))
+	if s == "" {
+		return false
+	}
+	for _, dev := range ytmNonMusicDevices {
+		if strings.Contains(s, dev) {
+			return false
+		}
+	}
+	// Exclude smart-home light commands ("включи свет на кухне"), but keep song
+	// titles like "ясный мой свет" or "белый свет".
+	if strings.Contains(s, "свет") && !strings.Contains(s, "мой свет") && !strings.Contains(s, "белый свет") && !strings.Contains(s, "на свете") && !strings.Contains(s, "песн") && !strings.Contains(s, "музык") {
+		return false
+	}
+	for _, kw := range ytmMusicTriggers {
+		if strings.Contains(s, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// PrewarmYTMAsync fires a non-blocking prewarm_resolver hint to ytm-alice's
+// control socket when a voice request looks like music playback.
+func PrewarmYTMAsync(text string) {
+	if !LooksLikeMusicIntent(text) {
+		return
+	}
+	sock := strings.TrimSpace(os.Getenv("QUASAR_YTM_SOCK"))
+	if sock == "" {
+		sock = defaultYTMSockPath
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		y := &YTMPlayback{SockPath: sock}
+		_, _ = y.callSocket(ctx, map[string]any{"action": "prewarm_resolver"}, 250*time.Millisecond)
+	}()
+}
