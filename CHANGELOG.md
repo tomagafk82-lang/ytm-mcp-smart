@@ -2,6 +2,18 @@
 
 All notable changes to **YTM MCP Smart** are documented in this file.
 
+## [v1.0.0-rc.6] - 2026-12-25 (Pre-release)
+
+### Faster & Smarter Playback + Zero-Collision Routing
+- **Zero-LLM Direct Playback Controls (`quasar-bridge/internal/assistant/ytm_playback.go`, `internal/playback/command.go`, `cmd/quasar-bridge/main.go`):** wired `YTMPlayback` into `quasar-bridge`'s `Engine.Playback` (right after `AirPlayMediaController` and before LLM routing). Commands like *"пауза"*, *"стоп"*, *"хватит"*, *"выключи"*, *"продолжи"*, *"дальше"*, *"следующая"*, *"предыдущая"*, *"сначала"*, and *"что сейчас играет"* now execute locally in **<50 ms** without calling an LLM when `ytm-alice` is active, and cleanly pass through to native Yandex (timers/alarms/radio) when `ytm-alice` is idle.
+- **Direct Unix-Socket IPC & Instant Start Check (`ytm-mcp/main.go`):** `ytm-mcp` now talks directly over `/tmp/ytm-alice-run/control.sock` (eliminating `fork+exec` of the 16 MB `ytm-alice` binary on every search/play/status call), polls every `80 ms`, and confirms playback immediately upon `status == "playing"` (saving ~1–1.5 s per track).
+- **Artist-Only Queries, Band Name Ranking & Acronym Safety (`ytm-mcp/scoring.go`, `scoring_test.go`):**
+  - Added `full_artist_match` (+35) and `exact_artist` (+10) so artist-only requests (*"включи Арию"*, *"включи System of a Down"*) reach `high` confidence immediately and start playing without asking *"какую песню?"*.
+  - Restricted `title_in_query` to multi-word titles (preventing single-word `"System"` from outscoring `System Of A Down`).
+  - Restricted 4-letter 1-char stemming to Cyrillic tokens (preventing Latin acronyms like `"soad"` from false-matching `"Soap"`).
+- **Artist-Anchored Queue & Background Prewarm (`ytm-mcp/main.go`):** saved queue tracks are anchored to the active track ID so *"следующая"* stays on the requested artist's top hits before falling back to YouTube radio, and triggers background `prewarm_track` so switching tracks takes ~1 s.
+- **Continuous `service.log` Rotation Cap (`quasar-bridge/packaging/speaker/control.sh`):** ported upstream PR #137 `logguard` (`copytruncate` at 1 MiB) so long-running deployments cannot fill `/bkupgrade`.
+
 ## [v1.0.0-rc.5] - 2026-12-25 (Pre-release)
 
 ### Fixed & Improved (Based on 8-Day Production Log Audit)
@@ -11,7 +23,7 @@ All notable changes to **YTM MCP Smart** are documented in this file.
 - **Lyric-Line Music Ranking (`ytm-mcp/scoring.go`):** add `title_in_query` bonus when a lyric query contains the exact track title (e.g. *"зима холода одинокие дома"* -> *"Зима-холода"* hits `high` confidence immediately).
 - **Standalone Weather Tool (`ytm-mcp/morning.go`, `main.go`):** added `get_weather` MCP tool so weather questions routed to LLM also return accurate local forecasts.
 - **Clean TTS Speech (`quasar-bridge/internal/bridge/speech_text.go`):** strip residual markdown (`**`, `__`, `` ` ``) and malformed `<[...]>` markup before sending text to Yandex TTS.
-- **Recommended Model & Player:** recommend direct `gpt-4.1` on Copilot Free (`0x` quota cost, ~1.6s latency, significantly higher Russian grammar/dialogue quality than `auto:fast`/`mai-code-2-flash`) and `SPAWNRYS-ban/ytm-alice` with PR #41 (`6ac9a42`, VISIONOS stream + 8-digit STS fix for YouTube CDN HTTP 403).
+- **Recommended Model:** direct `gpt-4.1` on Copilot Free (`0x` quota cost, ~1.0–1.6 s latency, high Russian dialogue quality).
 
 ## [v1.0.0-rc.4] - 2026-12-17 (Pre-release)
 

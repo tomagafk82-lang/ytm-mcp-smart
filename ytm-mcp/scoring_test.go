@@ -50,3 +50,35 @@ func TestRankCandidatesLyricTitleInQuery(t *testing.T) {
 		t.Fatalf("expected high confidence for lyric query containing exact title, got score=%d conf=%s", ranked[0].Score, conf)
 	}
 }
+
+func TestRankCandidatesArtistOnlyAndBandName(t *testing.T) {
+	// Artist-only query ("ария") must immediately reach high confidence
+	aria := []Track{
+		{ID: "a1", Title: "Осколок Льда", Artists: "Ария", DurationMS: 326000},
+		{ID: "a2", Title: "Штиль", Artists: "Ария", DurationMS: 335000},
+	}
+	rAria := rankCandidates(aria, "ария", "music", map[string]bool{})
+	if len(rAria) == 0 || confidenceLevel(rAria[0].Score) != "high" {
+		t.Fatalf("expected high confidence for artist-only query, got %+v", rAria)
+	}
+
+	// Band name ("System of a Down") must beat unrelated single-word title "System"
+	soad := []Track{
+		{ID: "wrong", Title: "System", Artists: "Teejay, Medz Boss", DurationMS: 187000},
+		{ID: "right", Title: "Chop Suey!", Artists: "System Of A Down", DurationMS: 210000},
+		{ID: "right2", Title: "Toxicity", Artists: "System Of A Down", DurationMS: 219000},
+	}
+	rSoad := rankCandidates(soad, "System of a Down", "music", map[string]bool{})
+	if len(rSoad) == 0 || rSoad[0].Track.ID != "right" || confidenceLevel(rSoad[0].Score) != "high" {
+		t.Fatalf("expected System Of A Down track first with high confidence, got %+v", rSoad)
+	}
+
+	// 4-letter Latin acronym ("soad") must NOT false-match "Soap"
+	soap := []Track{
+		{ID: "soap", Title: "Soap", Artists: "Melanie Martinez", DurationMS: 209000},
+	}
+	rSoap := rankCandidates(soap, "soad", "music", map[string]bool{})
+	if len(rSoap) > 0 && confidenceLevel(rSoap[0].Score) == "high" {
+		t.Fatalf("expected soad NOT to match Soap with high confidence, got %+v", rSoap[0])
+	}
+}

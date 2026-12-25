@@ -1,0 +1,230 @@
+package assistant
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"strings"
+	"time"
+)
+
+const defaultYTMSockPath = "/tmp/ytm-alice-run/control.sock"
+
+// PlaybackFallback matches bridge.PlaybackController without creating an import cycle.
+type PlaybackFallback interface {
+	Active(context.Context) bool
+	Control(context.Context, string) (string, error)
+}
+
+// YTMPlayback provides zero-LLM direct voice control for active ytm-alice playback
+// while preserving AirPlay priority, Yandex timer/alarm routing when idle, and
+// ytm-mcp's artist-first queue on "next".
+type YTMPlayback struct {
+	Fallback PlaybackFallback
+	Tools    *Tools
+	SockPath string
+}
+
+func NewYTMPlayback(fallback PlaybackFallback, tools *Tools) *YTMPlayback {
+	sock := strings.TrimSpace(os.Getenv("QUASAR_YTM_SOCK"))
+	if sock == "" {
+		sock = defaultYTMSockPath
+	}
+	return &YTMPlayback{Fallback: fallback, Tools: tools, SockPath: sock}
+}
+
+type ytmSockState struct {
+	State struct {
+		Status string `json:"status"`
+		Index  int    `json:"index"`
+		Queue  []struct {
+			ID      string `json:"id"`
+			Title   string `json:"title"`
+			Artists string `json:"artists"`
+		} `json:"queue"`
+	} `json:"state"`
+	Error string `json:"error"`
+}
+
+func (y *YTMPlayback) callSocket(ctx context.Context, payload map[string]any, timeout time.Duration) (ytmSockState, error) {
+	var out ytmSockState
+	sock := y.SockPath
+	if sock == "" {
+		sock = defaultYTMSockPath
+	}
+	d := net.Dialer{Timeout: 250 * time.Millisecond}
+	conn, err := d.DialContext(ctx, "unix", sock)
+	if err != nil {
+		return out, err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+	rawReq, err := json.Marshal(payload)
+	if err != nil {
+		return out, err
+	}
+	if _, err := conn.Write(append(rawReq, '\n')); err != nil {
+		return out, err
+	}
+	rawResp, err := io.ReadAll(io.LimitReader(conn, 1<<20))
+	if err != nil {
+		return out, err
+	}
+	if err := json.Unmarshal(rawResp, &out); err != nil {
+		return out, err
+	}
+	if out.Error != "" {
+		return out, errors.New(out.Error)
+	}
+	return out, nil
+}
+
+func (y *YTMPlayback) ytmActive(ctx context.Context) bool {
+	if y == nil {
+		return false
+	}
+	st, err := y.callSocket(ctx, map[string]any{"action": "status"}, 400*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	switch st.State.Status {
+	case "playing", "paused", "buffering":
+		return true
+	default:
+		return false
+	}
+}
+
+func (y *YTMPlayback) Active(ctx context.Context) bool {
+	if y == nil {
+		return false
+	}
+	if y.Fallback != nil && y.Fallback.Active(ctx) {
+		return true
+	}
+	return y.ytmActive(ctx)
+}
+
+func (y *YTMPlayback) callMCPNext(ctx context.Context) (string, bool) {
+	if y.Tools == nil {
+		return "", false
+	}
+	reqTools, cleanup := y.Tools.ForRequest(ctx)
+	defer cleanup()
+	for _, def := range reqTools.Definitions() {
+		name := def.Function.Name
+		if strings.Contains(strings.ToLower(name), "control_playback") {
+			res, err := reqTools.Call(ctx, name, `{"action":"next"}`)
+			if err != nil {
+				slog.Warn("direct_playback_mcp_next_failed", "error", err)
+				return "", false
+			}
+			raw, _ := json.Marshal(res)
+			payload := parseToolPayload(string(raw))
+			if payload == nil {
+				// MCP SDK returns map with content/text or direct JSON map.
+				var wrap struct {
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				}
+				if json.Unmarshal(raw, &wrap) == nil && len(wrap.Content) > 0 {
+					payload = parseToolPayload(wrap.Content[0].Text)
+				}
+			}
+			if payload != nil {
+				if st, _ := payload["status"].(string); strings.EqualFold(st, "playing") {
+					title, _ := payload["title"].(string)
+					if title != "" {
+						return "Включаю " + title + ".", true
+					}
+					return "Следующий трек.", true
+				}
+			}
+			return "", false
+		}
+	}
+	return "", false
+}
+
+func (y *YTMPlayback) Control(ctx context.Context, action string) (string, error) {
+	if y.Fallback != nil && y.Fallback.Active(ctx) {
+		return y.Fallback.Control(ctx, action)
+	}
+	CancelMorningMusic("playback_command")
+	t0 := time.Now()
+	switch action {
+	case "pause":
+		if _, err := y.callSocket(ctx, map[string]any{"action": "pause"}, 2*time.Second); err != nil {
+			return "", err
+		}
+		slog.Info("direct_playback_control", "action", "pause", "ms", time.Since(t0).Milliseconds())
+		return "Пауза.", nil
+	case "stop":
+		if _, err := y.callSocket(ctx, map[string]any{"action": "stop"}, 2*time.Second); err != nil {
+			return "", err
+		}
+		slog.Info("direct_playback_control", "action", "stop", "ms", time.Since(t0).Milliseconds())
+		return "Остановила.", nil
+	case "resume":
+		if _, err := y.callSocket(ctx, map[string]any{"action": "resume"}, 3*time.Second); err != nil {
+			return "", err
+		}
+		slog.Info("direct_playback_control", "action", "resume", "ms", time.Since(t0).Milliseconds())
+		return "Продолжаю.", nil
+	case "restart":
+		if _, err := y.callSocket(ctx, map[string]any{"action": "seek", "position_ms": 0}, 4*time.Second); err != nil {
+			return "", err
+		}
+		slog.Info("direct_playback_control", "action", "restart", "ms", time.Since(t0).Milliseconds())
+		return "Включаю сначала.", nil
+	case "previous":
+		st, err := y.callSocket(ctx, map[string]any{"action": "previous"}, 8*time.Second)
+		if err != nil {
+			return "", err
+		}
+		slog.Info("direct_playback_control", "action", "previous", "ms", time.Since(t0).Milliseconds())
+		if st.State.Index >= 0 && st.State.Index < len(st.State.Queue) && st.State.Queue[st.State.Index].Title != "" {
+			return "Включаю " + st.State.Queue[st.State.Index].Title + ".", nil
+		}
+		return "Предыдущий трек.", nil
+	case "next":
+		// Prefer ytm-mcp so artist-matched ranked queue plays before YouTube radio.
+		if reply, ok := y.callMCPNext(ctx); ok {
+			slog.Info("direct_playback_control", "action", "next", "source", "mcp", "ms", time.Since(t0).Milliseconds())
+			return reply, nil
+		}
+		st, err := y.callSocket(ctx, map[string]any{"action": "next"}, 8*time.Second)
+		if err != nil {
+			return "", err
+		}
+		slog.Info("direct_playback_control", "action", "next", "source", "socket", "ms", time.Since(t0).Milliseconds())
+		if st.State.Index >= 0 && st.State.Index < len(st.State.Queue) && st.State.Queue[st.State.Index].Title != "" {
+			return "Включаю " + st.State.Queue[st.State.Index].Title + ".", nil
+		}
+		return "Следующий трек.", nil
+	case "what":
+		st, err := y.callSocket(ctx, map[string]any{"action": "status"}, 1*time.Second)
+		if err != nil {
+			return "", err
+		}
+		slog.Info("direct_playback_control", "action", "what", "ms", time.Since(t0).Milliseconds())
+		if st.State.Index >= 0 && st.State.Index < len(st.State.Queue) {
+			tr := st.State.Queue[st.State.Index]
+			if tr.Title != "" && tr.Artists != "" {
+				return fmt.Sprintf("Сейчас играет %s, %s.", tr.Title, tr.Artists), nil
+			}
+			if tr.Title != "" {
+				return fmt.Sprintf("Сейчас играет %s.", tr.Title), nil
+			}
+		}
+		return "Сейчас ничего не играет.", nil
+	default:
+		return "", fmt.Errorf("unsupported direct playback action: %s", action)
+	}
+}

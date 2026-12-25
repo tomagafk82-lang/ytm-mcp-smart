@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +17,7 @@ import (
 
 const (
 	ytmAliceBin  = "/data/yam/bin/ytm-alice"
+	ytmSockPath  = "/tmp/ytm-alice-run/control.sock"
 	rejectedFile = "/tmp/ytm-mcp-rejected.json"
 	queueFile    = "/tmp/ytm-mcp-queue.json"
 	logFile      = "/tmp/ytm-mcp.log"
@@ -116,10 +120,62 @@ func logLine(msg string) {
 
 var ytmMu sync.Mutex
 
+func callYTMSocketReq(req map[string]any) ([]byte, bool, error) {
+	conn, err := net.DialTimeout("unix", ytmSockPath, 1*time.Second)
+	if err != nil {
+		return nil, false, err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+	if err := json.NewEncoder(conn).Encode(req); err != nil {
+		return nil, true, err
+	}
+	out, err := io.ReadAll(io.LimitReader(conn, 2<<20))
+	if err != nil {
+		return nil, true, err
+	}
+	var chk struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(out, &chk) == nil && chk.Error != "" {
+		return out, true, fmt.Errorf("%s", chk.Error)
+	}
+	return out, true, nil
+}
+
+func callYTMSocket(args []string) ([]byte, bool, error) {
+	if len(args) == 0 {
+		return nil, false, fmt.Errorf("empty args")
+	}
+	req := map[string]any{"action": args[0]}
+	switch args[0] {
+	case "search", "play":
+		if len(args) >= 2 {
+			req["query"] = strings.Join(args[1:], " ")
+		}
+	case "seek":
+		if len(args) >= 2 {
+			sec, err := strconv.ParseInt(args[1], 10, 64)
+			if err != nil {
+				return nil, false, err
+			}
+			req["position_ms"] = sec * 1000
+		}
+	case "status", "queue", "pause", "resume", "stop", "next", "previous", "toggle",
+		"like", "dislike", "repeat", "repeat-on", "repeat-off", "shuffle-on", "shuffle-off":
+	default:
+		return nil, false, nil
+	}
+	return callYTMSocketReq(req)
+}
+
 func runYTM(args ...string) ([]byte, error) {
 	ytmMu.Lock()
 	defer ytmMu.Unlock()
 	for attempt := 0; attempt < 2; attempt++ {
+		if out, handled, err := callYTMSocket(args); handled {
+			return out, err
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		cmd := exec.CommandContext(ctx, ytmAliceBin, append([]string{"--json"}, args...)...)
 		out, err := cmd.CombinedOutput()
@@ -162,48 +218,87 @@ func waitForPlaying(expectedID string, maxWait time.Duration) (Track, string, in
 	deadline := time.Now().Add(maxWait)
 	for time.Now().Before(deadline) {
 		tr, st, pos := currentTrack()
-		if st == "playing" && pos > 0 && (expectedID == "" || tr.ID == expectedID) {
+		// ytm-alice transitions status from "buffering" to "playing" only after
+		// GStreamer has opened the stream, decoded the header, and entered GST_STATE_PLAYING.
+		// Waiting for pos > 0 would add up to +1000ms waiting for the first 1Hz position tick.
+		if st == "playing" && (expectedID == "" || tr.ID == expectedID) {
 			return tr, st, pos, true
 		}
-		time.Sleep(350 * time.Millisecond)
+		time.Sleep(80 * time.Millisecond)
 	}
 	tr, st, pos := currentTrack()
-	return tr, st, pos, st == "playing" && pos > 0
+	return tr, st, pos, st == "playing"
 }
 
-func saveQueue(tracks []Track) {
+type savedQueue struct {
+	AnchorID string  `json:"anchor_id"`
+	Tracks   []Track `json:"tracks"`
+}
+
+func saveQueue(anchorID string, tracks []Track) {
 	if len(tracks) > 10 {
 		tracks = tracks[:10]
 	}
-	if b, err := json.Marshal(tracks); err == nil {
+	sq := savedQueue{AnchorID: anchorID, Tracks: tracks}
+	if b, err := json.Marshal(sq); err == nil {
 		_ = os.WriteFile(queueFile, b, 0o600)
 	}
 }
 
-func popQueue() (Track, bool) {
+func loadQueue() savedQueue {
 	raw, err := os.ReadFile(queueFile)
 	if err != nil {
-		return Track{}, false
+		return savedQueue{}
 	}
-	var list []Track
-	if json.Unmarshal(raw, &list) != nil || len(list) == 0 {
-		return Track{}, false
+	var sq savedQueue
+	if json.Unmarshal(raw, &sq) == nil && (sq.AnchorID != "" || len(sq.Tracks) > 0) {
+		return sq
 	}
-	next := list[0]
-	saveQueue(list[1:])
-	return next, true
+	var legacy []Track
+	if json.Unmarshal(raw, &legacy) == nil && len(legacy) > 0 {
+		return savedQueue{Tracks: legacy}
+	}
+	return savedQueue{}
+}
+
+func prewarmNextTrack(id string) {
+	if strings.TrimSpace(id) == "" {
+		return
+	}
+	go func() {
+		ytmMu.Lock()
+		_, _, _ = callYTMSocketReq(map[string]any{
+			"action": "prewarm_track",
+			"query":  id,
+		})
+		ytmMu.Unlock()
+	}()
 }
 
 func playAndVerify(tr Track) (Track, int64, bool, int64, error) {
 	tPlay := time.Now()
 	url := "https://music.youtube.com/watch?v=" + tr.ID
-	out, err := runYTM("play", url)
+	ytmMu.Lock()
+	sockOut, handled, sockErr := callYTMSocketReq(map[string]any{
+		"action": "play",
+		"query":  url,
+		"title":  tr.Title,
+		"artist": tr.Artists,
+	})
+	ytmMu.Unlock()
+	var out []byte
+	var err error
+	if handled {
+		out, err = sockOut, sockErr
+	} else {
+		out, err = runYTM("play", url)
+	}
 	if err != nil {
 		return tr, 0, false, time.Since(tPlay).Milliseconds(), fmt.Errorf("%s", strings.TrimSpace(string(out)))
 	}
-	cur, _, pos, ok := waitForPlaying(tr.ID, 5*time.Second)
+	cur, _, pos, ok := waitForPlaying(tr.ID, 8*time.Second)
 	playMS := time.Since(tPlay).Milliseconds()
-	if cur.ID != "" {
+	if cur.ID != "" && cur.Title != "" {
 		tr = cur
 	}
 	return tr, pos, ok, playMS, nil
@@ -384,7 +479,10 @@ func handlePlayMusic(rawArgs json.RawMessage) any {
 			alts = append(alts, fmt.Sprintf("%s — %s (%s) [id:%s]", c.Title, c.Artists, formatDuration(c.DurationMS), c.ID))
 		}
 	}
-	saveQueue(queueRest)
+	saveQueue(played.ID, queueRest)
+	if len(queueRest) > 0 {
+		prewarmNextTrack(queueRest[0].ID)
+	}
 	logLine(fmt.Sprintf("play q=%q ctype=%s id=%s title=%q artist=%q dur=%s pos=%dms score=%d conf=%s search_ms=%d rank_ms=%d play_ms=%d total_ms=%d",
 		q, ctype, played.ID, played.Title, played.Artists, formatDuration(played.DurationMS), posMS, best.Score, conf, searchMS, rankMS, playMS, time.Since(tStart).Milliseconds()))
 
@@ -422,27 +520,37 @@ func handleControlPlayback(rawArgs json.RawMessage) any {
 		if st == "" || st == "stopped" {
 			return map[string]any{"status": "inactive", "error": "no active ytm playback", "confidence": "low"}
 		}
+		// Prefer our anchored artist/search queue when still playing from it,
+		// so "next" after "включи Арию" or "System of a Down" stays on that artist!
+		sq := loadQueue()
+		if len(sq.Tracks) > 0 && (sq.AnchorID == "" || sq.AnchorID == cur.ID) {
+			remaining := sq.Tracks
+			for len(remaining) > 0 {
+				cand := remaining[0]
+				remaining = remaining[1:]
+				tr, pos, ok, _, perr := playAndVerify(cand)
+				if perr == nil && ok {
+					saveQueue(tr.ID, remaining)
+					if len(remaining) > 0 {
+						prewarmNextTrack(remaining[0].ID)
+					}
+					logLine(fmt.Sprintf("control action=next artist_queue id=%s title=%q artist=%q pos=%d", tr.ID, tr.Title, tr.Artists, pos))
+					return map[string]any{"status": "playing", "action": "next", "id": tr.ID, "title": tr.Title, "artists": tr.Artists, "position_ms": pos, "confidence": "high"}
+				}
+				addRejected(cand.ID, cand.Title)
+			}
+			saveQueue("", nil)
+		}
+		// Fallback to ytm-alice's YouTube radio queue when our queue is exhausted or unrelated.
 		out, err := runYTM("next")
 		if err == nil {
-			tr, _, pos, ok := waitForPlaying("", 4*time.Second)
+			tr, _, pos, ok := waitForPlaying("", 8*time.Second)
 			if ok && tr.ID != cur.ID {
-				logLine(fmt.Sprintf("control action=next ok title=%q pos=%d", tr.Title, pos))
+				logLine(fmt.Sprintf("control action=next radio ok title=%q pos=%d", tr.Title, pos))
 				return map[string]any{"status": "playing", "action": "next", "id": tr.ID, "title": tr.Title, "artists": tr.Artists, "position_ms": pos, "confidence": "high"}
 			}
 		}
-		// Fallback to our ranked queue in /tmp/ytm-mcp-queue.json
-		for {
-			cand, hasNext := popQueue()
-			if !hasNext {
-				return map[string]any{"status": "error", "error": strings.TrimSpace(string(out)), "confidence": "low"}
-			}
-			tr, pos, ok, _, perr := playAndVerify(cand)
-			if perr == nil && ok {
-				logLine(fmt.Sprintf("control action=next queue_pop id=%s title=%q pos=%d", tr.ID, tr.Title, pos))
-				return map[string]any{"status": "playing", "action": "next", "id": tr.ID, "title": tr.Title, "artists": tr.Artists, "position_ms": pos, "confidence": "high"}
-			}
-			addRejected(cand.ID, cand.Title)
-		}
+		return map[string]any{"status": "error", "error": strings.TrimSpace(string(out)), "confidence": "low"}
 	case "pause", "resume", "stop", "previous", "toggle", "like", "dislike", "repeat", "repeat-off", "shuffle-on", "shuffle-off":
 		_, st, _ := currentTrack()
 		if st == "" || st == "stopped" {

@@ -310,11 +310,15 @@ func main() {
 		var musicPlayback *assistant.MusicPlayback
 		if musicQueue != nil {
 			musicPlayback = assistant.NewMusicPlayback(musicQueue)
-			engine.Playback = musicPlayback
 		}
 		tools := &assistant.Tools{Updater: update.New(*path), Configuration: configuration, Config: cfg.AssistantTools, JournalConfig: source, WebReader: reader, Playback: musicPlayback, TTSMarkup: cfg.LLMTTSMarkup}
 		if airPlay != nil {
 			tools.AirPlay = airPlay
+		}
+		if musicPlayback != nil {
+			engine.Playback = assistant.NewYTMPlayback(musicPlayback, tools)
+		} else {
+			engine.Playback = assistant.NewYTMPlayback(nil, tools)
 		}
 		engine.Music = tools
 		engine.Assistant = &assistant.Agent{Client: lc, Tools: tools, SystemPrompt: cfg.AssistantTools.SystemPrompt, MaxRounds: cfg.AssistantTools.MaxRounds, MaxCalls: cfg.AssistantTools.MaxCalls}

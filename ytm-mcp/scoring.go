@@ -93,6 +93,24 @@ func editDistance(a, b []rune) int {
 	return prev[lb]
 }
 
+func isCyrillicToken(s string) bool {
+	for _, r := range s {
+		if r >= 0x0400 && r <= 0x04FF {
+			return true
+		}
+	}
+	return false
+}
+
+func hasWordPrefix(haystack, prefix string) bool {
+	for _, w := range strings.Fields(haystack) {
+		if strings.HasPrefix(w, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func tokenMatches(haystack string, tok string) bool {
 	if strings.Contains(haystack, tok) {
 		return true
@@ -100,12 +118,14 @@ func tokenMatches(haystack string, tok string) bool {
 	rt := []rune(tok)
 	if len(rt) >= 5 {
 		stem := string(rt[:len(rt)-2])
-		if strings.Contains(haystack, stem) {
+		if hasWordPrefix(haystack, stem) {
 			return true
 		}
-	} else if len(rt) >= 4 {
+	} else if len(rt) == 4 && isCyrillicToken(tok) {
+		// Cyrillic 4-letter declensions (e.g. "арию" -> "ари" matching "ария"),
+		// never Latin 4-letter acronyms (e.g. "soad" must not match "soap").
 		stem := string(rt[:len(rt)-1])
-		if strings.Contains(haystack, stem) {
+		if hasWordPrefix(haystack, stem) {
 			return true
 		}
 	}
@@ -182,17 +202,29 @@ func scoreCandidate(tr Track, query, contentType string) ScoredTrack {
 			score += 15
 			reasons = append(reasons, "full_title_match")
 		}
+		// Artist-only or full-artist match (e.g. "Ария", "System of a Down", "Кино"):
+		// play a top hit by the requested artist immediately instead of asking which song
+		// or preferring unrelated tracks whose title matches one word of the band name.
+		if artistHits == len(tokens) && artistNorm != "" {
+			score += 35
+			reasons = append(reasons, "full_artist_match")
+		}
 		if titleHits > 0 && artistHits > 0 {
 			score += 15
 			reasons = append(reasons, "artist_and_title")
 		}
 		corePhrase := strings.Join(tokens, " ")
+		if artistNorm != "" && len(corePhrase) >= 3 && (artistNorm == corePhrase || strings.Contains(artistNorm, corePhrase)) {
+			score += 10
+			reasons = append(reasons, "exact_artist")
+		}
 		if len(corePhrase) >= 4 && strings.Contains(titleNorm, corePhrase) {
 			score += 20
 			reasons = append(reasons, "exact_phrase")
-		} else if len([]rune(titleNorm)) >= 6 && strings.Contains(corePhrase, titleNorm) {
-			// User sang a lyric line or added extra descriptive words containing the exact song title
-			// (e.g. "зима холода одинокие дома" -> "зима холода").
+		} else if len(strings.Fields(titleNorm)) >= 2 && len([]rune(titleNorm)) >= 6 && strings.Contains(corePhrase, titleNorm) {
+			// User sang a lyric line or added extra descriptive words containing a multi-word song title
+			// (e.g. "зима холода одинокие дома" -> "зима холода"), without letting a single generic word
+			// like "System" hijack a band query like "System of a Down".
 			score += 20
 			reasons = append(reasons, "title_in_query")
 		}
