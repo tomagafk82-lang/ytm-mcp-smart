@@ -824,3 +824,24 @@ func handleMorningBriefing(rawArgs json.RawMessage) any {
 		"sources_failed":   failed,
 	}
 }
+
+func handleGetWeather(raw json.RawMessage) map[string]any {
+	var args map[string]any
+	_ = json.Unmarshal(raw, &args)
+	cfg := loadMorningConfig()
+	if c, ok := args["city"].(string); ok && strings.TrimSpace(c) != "" {
+		cfg.City = strings.TrimSpace(c)
+		cfg.Lat = 0
+		cfg.Lon = 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4500*time.Millisecond)
+	defer cancel()
+	hc := &http.Client{Timeout: 4000 * time.Millisecond}
+	w, err := fetchWeather(ctx, hc, cfg)
+	if err != nil {
+		logLine("get_weather err=" + err.Error())
+		return map[string]any{"status": "error", "error": err.Error()}
+	}
+	logLine(fmt.Sprintf("get_weather ok city=%v now=%v", w["city"], w["now_c"]))
+	return map[string]any{"status": "ok", "weather": w}
+}

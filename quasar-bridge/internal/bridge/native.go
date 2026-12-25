@@ -21,6 +21,7 @@ import (
 	header "github.com/skrashevich/quasar-go-genproto/proto/alice/protos/api/alicekit/events/common/event_header"
 	continuation "github.com/skrashevich/quasar-go-genproto/proto/alice/protos/api/alicekit/events/continue_request"
 	ack "github.com/skrashevich/quasar-go-genproto/proto/alice/protos/api/alicekit/events/input_start_ack"
+	spottervalidation "github.com/skrashevich/quasar-go-genproto/proto/alice/protos/api/alicekit/events/spotter_validation"
 	stream "github.com/skrashevich/quasar-go-genproto/proto/alice/protos/api/alicekit/events/stream_control"
 	tts "github.com/skrashevich/quasar-go-genproto/proto/alice/protos/api/alicekit/events/tts_generate"
 	client "github.com/skrashevich/quasar-go-genproto/proto/alice/protos/api/alicekit/protocol/client"
@@ -601,6 +602,13 @@ func (n *Native) server(ctx context.Context, k websocket.MessageType, data []byt
 	}
 	emptyFinal := false
 	switch f.Kind() {
+	case "SpotterValidation":
+		if sv := e.GetSpotterValidation(); sv != nil && (sv.GetResult() == spottervalidation.TSpotterValidation_SpottingRejected || sv.GetCanceledCauseOfMultiactivation()) {
+			p.canceled = true
+			p.cancel()
+			n.abortListenLocked(p)
+			slog.Info("native_spotter_rejected", "request", requestTag(p.id), "result", sv.GetResult().String(), "multiactivation", sv.GetCanceledCauseOfMultiactivation())
+		}
 	case "ServerRequestReady":
 		slog.Info("native_server_ready", "request", requestTag(p.id))
 	case "AsrResult":

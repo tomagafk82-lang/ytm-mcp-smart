@@ -190,6 +190,11 @@ func scoreCandidate(tr Track, query, contentType string) ScoredTrack {
 		if len(corePhrase) >= 4 && strings.Contains(titleNorm, corePhrase) {
 			score += 20
 			reasons = append(reasons, "exact_phrase")
+		} else if len([]rune(titleNorm)) >= 6 && strings.Contains(corePhrase, titleNorm) {
+			// User sang a lyric line or added extra descriptive words containing the exact song title
+			// (e.g. "зима холода одинокие дома" -> "зима холода").
+			score += 20
+			reasons = append(reasons, "title_in_query")
 		}
 		// Gentle penalty for extra unrelated words in title (prefers exact titles over parodies/spin-offs)
 		titleWords := strings.Fields(titleNorm)

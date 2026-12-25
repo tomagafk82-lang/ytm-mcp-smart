@@ -36,3 +36,17 @@ func TestRankCandidatesMusic(t *testing.T) {
 		t.Fatalf("expected Linkin Park Numb first, got %+v", ranked[0])
 	}
 }
+
+func TestRankCandidatesLyricTitleInQuery(t *testing.T) {
+	tracks := []Track{
+		{ID: "gubin", Title: "Зима-холода", Artists: "Андрей Губин", DurationMS: 235000},
+		{ID: "other", Title: "Одинокие дома", Artists: "Unknown", DurationMS: 200000},
+	}
+	ranked := rankCandidates(tracks, "зима холода одинокие дома", "music", map[string]bool{})
+	if len(ranked) == 0 || ranked[0].Track.ID != "gubin" {
+		t.Fatalf("expected gubin first, got %+v", ranked)
+	}
+	if conf := confidenceLevel(ranked[0].Score); conf != "high" {
+		t.Fatalf("expected high confidence for lyric query containing exact title, got score=%d conf=%s", ranked[0].Score, conf)
+	}
+}

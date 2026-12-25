@@ -2,7 +2,7 @@
 set -eu
 
 REPO="${YTM_MCP_SMART_REPO:-tomagafk82-lang/ytm-mcp-smart}"
-VERSION="${YTM_MCP_SMART_VERSION:-v1.0.0-rc.4}"
+VERSION="${YTM_MCP_SMART_VERSION:-v1.0.0-rc.5}"
 YTM_ONLY="${YTM_ONLY:-0}"
 BRIDGE_DIR="/bkupgrade/data/opt/quasar-bridge"
 BIN_DIR="/data/opt/bin"

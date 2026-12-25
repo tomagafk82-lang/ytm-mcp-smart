@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"regexp"
@@ -88,6 +89,9 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 	seen := map[string]bool{}
 	pendingMorningTrackID := ""
 	pendingMorningPlayTool := ""
+	playbackConfirmed := false
+	lastNeedsConfirmTitle := ""
+	lastNeedsConfirmID := ""
 	prefetch := true
 	if policy, ok := a.Client.(interface{ AllowsToolPrefetch() bool }); ok {
 		prefetch = policy.AllowsToolPrefetch()
@@ -134,6 +138,21 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 				}
 			} else if isPlaybackTool(call.Function.Name) {
 				CancelMorningMusic("playback_command")
+				if payload := parseToolPayload(result.Content); payload != nil {
+					st, _ := payload["status"].(string)
+					if strings.EqualFold(st, "playing") || strings.EqualFold(st, "ok") {
+						playbackConfirmed = true
+						lastNeedsConfirmID = ""
+						lastNeedsConfirmTitle = ""
+					} else if strings.EqualFold(st, "needs_confirmation") {
+						if cands, ok := payload["candidates"].([]any); ok && len(cands) > 0 {
+							if first, ok := cands[0].(map[string]any); ok {
+								lastNeedsConfirmID, _ = first["id"].(string)
+								lastNeedsConfirmTitle, _ = first["title"].(string)
+							}
+						}
+					}
+				}
 			}
 			messages = append(messages, llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{call}}, result)
 			if function.Name == "check_quasar_bridge_update" && update.IsCheckRequest(user) {
@@ -172,13 +191,23 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 				slog.Warn("assistant_answer_rejected", "reason", "tool_call_markup")
 				return "", errors.New("assistant returned tool-call markup instead of a final answer")
 			}
-			if count == 0 && round == 0 && len(tools) > 0 && looksLikeUnbackedPlaybackClaim(msg.Content) {
-				slog.Warn("assistant_unbacked_playback_claim_retry")
-				messages = append(messages, msg, llm.Message{
-					Role:    "user",
-					Content: "Ты не вызвал инструмент воспроизведения! Нельзя говорить, что музыка или сказка включена, пока не вызван play_music. Вызови play_music сейчас.",
-				})
-				continue
+			if round <= 1 && len(tools) > 0 && looksLikeUnbackedPlaybackClaim(msg.Content) && !playbackConfirmed {
+				slog.Warn("assistant_unbacked_playback_claim_retry", "count", count, "needs_confirm_id", lastNeedsConfirmID)
+				if lastNeedsConfirmID != "" {
+					messages = append(messages, msg, llm.Message{
+						Role:    "user",
+						Content: fmt.Sprintf("Воспроизведение ЕЩЁ НЕ ЗАПУЩЕНО (play_music вернул needs_confirmation)! Если хочешь включить %q — обязательно вызови play_music с track_id=%q прямо сейчас, иначе спроси подтверждение без слов «включаю».", lastNeedsConfirmTitle, lastNeedsConfirmID),
+					})
+					lastNeedsConfirmID = ""
+					continue
+				}
+				if count == 0 {
+					messages = append(messages, msg, llm.Message{
+						Role:    "user",
+						Content: "Ты не вызвал инструмент воспроизведения! Нельзя говорить, что музыка или сказка включена, пока не вызван play_music. Вызови play_music сейчас.",
+					})
+					continue
+				}
 			}
 			finalAns := strings.TrimSpace(msg.Content)
 			if pendingMorningTrackID != "" && pendingMorningPlayTool != "" {
@@ -254,6 +283,21 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 				}
 			} else if isPlaybackTool(call.Function.Name) {
 				CancelMorningMusic("playback_command")
+				if payload := parseToolPayload(result.Content); payload != nil {
+					st, _ := payload["status"].(string)
+					if strings.EqualFold(st, "playing") || strings.EqualFold(st, "ok") {
+						playbackConfirmed = true
+						lastNeedsConfirmID = ""
+						lastNeedsConfirmTitle = ""
+					} else if strings.EqualFold(st, "needs_confirmation") {
+						if cands, ok := payload["candidates"].([]any); ok && len(cands) > 0 {
+							if first, ok := cands[0].(map[string]any); ok {
+								lastNeedsConfirmID, _ = first["id"].(string)
+								lastNeedsConfirmTitle, _ = first["title"].(string)
+							}
+						}
+					}
+				}
 			}
 			messages = append(messages, result)
 			count++

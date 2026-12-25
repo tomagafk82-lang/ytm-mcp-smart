@@ -551,6 +551,16 @@ func toolDefinitions() []map[string]any {
 				},
 			},
 		},
+		{
+			"name":        "get_weather",
+			"description": "Get current weather and full-day forecast for the configured location (or a specified city). Use when user asks about weather, temperature, rain, snow, or forecast.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"city": map[string]any{"type": "string", "description": "Optional city name; omit to use saved speaker location"},
+				},
+			},
+		},
 	}
 }
 
@@ -608,6 +618,8 @@ func main() {
 				payload = handleMorningBriefing(call.Arguments)
 			case "morning_config":
 				payload = handleMorningConfig(call.Arguments)
+			case "get_weather":
+				payload = handleGetWeather(call.Arguments)
 			default:
 				payload = map[string]any{"status": "error", "error": "unknown tool: " + call.Name}
 			}

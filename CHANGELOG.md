@@ -2,6 +2,17 @@
 
 All notable changes to **YTM MCP Smart** are documented in this file.
 
+## [v1.0.0-rc.5] - 2026-12-25 (Pre-release)
+
+### Fixed & Improved (Based on 8-Day Production Log Audit)
+- **Eliminated False Wake-Word Activations (`quasar-bridge/internal/bridge/native.go`):** handle Yandex `SpotterValidation` (`SpottingRejected` & `CanceledCauseOfMultiactivation`) to immediately cancel requests when the user did not actually call "Алиса".
+- **Persistent MCP Stdio Pool (`quasar-bridge/internal/assistant/mcp.go`):** opt-in via `QUASAR_MCP_PERSISTENT=1` — keeps `ytm-mcp` warm between requests with automatic reconnect on EOF/error, eliminating `+500–800 ms` per-turn UPX decompression & spawn overhead.
+- **No-Lie Playback Guard (`quasar-bridge/internal/assistant/agent.go`):** track confirmed `playing`/`ok` playback tool status so the LLM cannot claim *"Включаю..."* when `play_music` returned `needs_confirmation`, `not_found`, or `error`.
+- **Lyric-Line Music Ranking (`ytm-mcp/scoring.go`):** add `title_in_query` bonus when a lyric query contains the exact track title (e.g. *"зима холода одинокие дома"* -> *"Зима-холода"* hits `high` confidence immediately).
+- **Standalone Weather Tool (`ytm-mcp/morning.go`, `main.go`):** added `get_weather` MCP tool so weather questions routed to LLM also return accurate local forecasts.
+- **Clean TTS Speech (`quasar-bridge/internal/bridge/speech_text.go`):** strip residual markdown (`**`, `__`, `` ` ``) and malformed `<[...]>` markup before sending text to Yandex TTS.
+- **Recommended Model & Player:** recommend direct `gpt-4.1` on Copilot Free (`0x` quota cost, ~1.6s latency, significantly higher Russian grammar/dialogue quality than `auto:fast`/`mai-code-2-flash`) and `SPAWNRYS-ban/ytm-alice` with PR #41 (`6ac9a42`, VISIONOS stream + 8-digit STS fix for YouTube CDN HTTP 403).
+
 ## [v1.0.0-rc.4] - 2026-12-17 (Pre-release)
 
 ### Added & Fixed

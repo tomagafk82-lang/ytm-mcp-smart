@@ -9,11 +9,18 @@ import (
 
 var speechSourceLabel = regexp.MustCompile(`(?i)^(?:(?:https?://|www\.)\S+|(?:[\p{L}\p{N}-]+\.)+[\p{L}]{2,63}(?::[0-9]+)?(?:[/#?]\S*)?)$`)
 var speechAudio = regexp.MustCompile(`(?i)<speaker\s+[^<>]*\baudio\s*=\s*(?:"[^"]+"|'[^']+')`)
+var speechMarkdown = regexp.MustCompile(`\*\*|__|~~|` + "`" + `|<\[[^\]]*\]>`)
 
 // speechText leaves the displayed answer and dialogue history to the caller.
 func speechText(text string) string {
-	stripped, changed := speechLinks(text, 0)
-	if !changed {
+	cleaned := text
+	mdChanged := false
+	if speechMarkdown.MatchString(cleaned) {
+		cleaned = speechMarkdown.ReplaceAllString(cleaned, "")
+		mdChanged = true
+	}
+	stripped, changed := speechLinks(cleaned, 0)
+	if !changed && !mdChanged {
 		return text
 	}
 	stripped = speechSpacing(stripped)

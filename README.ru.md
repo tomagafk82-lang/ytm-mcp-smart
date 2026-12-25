@@ -77,13 +77,13 @@
 
 ### Режим 1: Полная установка (`ytm-mcp` + `quasar-bridge` с Copilot OAuth и AirPlay PCM)
 ```sh
-curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.4/install.sh | sh
+curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.5/install.sh | sh
 ```
 *(Скрипт сам определяет `arm64`/`armv7`, проверяет >= 12 МБ свободного места, сверяет `SHA256SUMS`, делает бэкап, проверяет `-check-config` и здоровье службы и автоматически откатывается при сбое.)*
 
 ### Режим 2: Только `ytm-mcp` (без замены `quasar-bridge`)
 ```sh
-curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.4/install.sh | YTM_ONLY=1 sh
+curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.5/install.sh | YTM_ONLY=1 sh
 ```
 
 ### Настройка Copilot OAuth (полный режим)
@@ -95,9 +95,10 @@ curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1
 QUASAR_MODE='hybrid'
 QUASAR_LLM_API='copilot'
 QUASAR_LLM_BASE_URL='https://api.individual.githubcopilot.com'
-QUASAR_LLM_MODEL='fast'
+QUASAR_LLM_MODEL='gpt-4.1'
 QUASAR_LLM_COPILOT_AUTH_FILE='/bkupgrade/data/opt/quasar-bridge/copilot_oauth.json'
 QUASAR_FAST_TOOL_REPLY='1'
+QUASAR_MCP_PERSISTENT='1'
 # Рекомендуемый резервный провайдер
 QUASAR_LLM_FALLBACK_URL='https://generativelanguage.googleapis.com/v1beta/openai'
 QUASAR_LLM_FALLBACK_MODEL='gemini-3.5-flash-lite'

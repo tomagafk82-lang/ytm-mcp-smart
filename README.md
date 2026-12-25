@@ -77,13 +77,13 @@ Instead of blindly playing the first YouTube search result (often a remix, karao
 
 ### Mode 1: Full Install (`ytm-mcp` + `quasar-bridge` with Copilot OAuth & AirPlay PCM)
 ```sh
-curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.4/install.sh | sh
+curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.5/install.sh | sh
 ```
 *(Automatically detects `arm64`/`armv7`, checks >=12 MB free space, verifies `SHA256SUMS`, backs up existing binaries, runs `-check-config` + healthcheck, and auto-rolls back on failure.)*
 
 ### Mode 2: Standalone `ytm-mcp` Only (Keep Existing `quasar-bridge`)
 ```sh
-curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.4/install.sh | YTM_ONLY=1 sh
+curl -fsSL https://github.com/tomagafk82-lang/ytm-mcp-smart/releases/download/v1.0.0-rc.5/install.sh | YTM_ONLY=1 sh
 ```
 
 ### Copilot OAuth Setup (Full Mode)
@@ -95,9 +95,10 @@ Configure `/bkupgrade/data/opt/quasar-bridge/runtime.env` (`0600`):
 QUASAR_MODE='hybrid'
 QUASAR_LLM_API='copilot'
 QUASAR_LLM_BASE_URL='https://api.individual.githubcopilot.com'
-QUASAR_LLM_MODEL='fast'
+QUASAR_LLM_MODEL='gpt-4.1'
 QUASAR_LLM_COPILOT_AUTH_FILE='/bkupgrade/data/opt/quasar-bridge/copilot_oauth.json'
 QUASAR_FAST_TOOL_REPLY='1'
+QUASAR_MCP_PERSISTENT='1'
 # Recommended fallback provider
 QUASAR_LLM_FALLBACK_URL='https://generativelanguage.googleapis.com/v1beta/openai'
 QUASAR_LLM_FALLBACK_MODEL='gemini-3.5-flash-lite'

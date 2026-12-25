@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -32,11 +33,69 @@ type mcpFunction struct {
 	readOnly   bool
 }
 type mcpConnection struct {
-	config    MCPServerConfig
-	session   *mcp.ClientSession
-	cancel    context.CancelFunc
-	functions []mcpFunction
-	status    MCPStatus
+	config     MCPServerConfig
+	session    *mcp.ClientSession
+	cancel     context.CancelFunc
+	functions  []mcpFunction
+	status     MCPStatus
+	persistent bool
+	callMu     sync.Mutex
+}
+
+var (
+	mcpPoolMu sync.Mutex
+	mcpPool   = map[string]*mcpConnection{}
+)
+
+func mcpPoolKey(cfg MCPServerConfig) string {
+	b, _ := json.Marshal(cfg, json.Deterministic(true))
+	return string(b)
+}
+
+func isMCPPersistentEnabled() bool {
+	v := strings.TrimSpace(strings.ToLower(os.Getenv("QUASAR_MCP_PERSISTENT")))
+	return v == "1" || v == "true" || v == "yes"
+}
+
+func getOrOpenPersistentMCP(ctx context.Context, cfg MCPServerConfig) *mcpConnection {
+	key := mcpPoolKey(cfg)
+	mcpPoolMu.Lock()
+	if c, ok := mcpPool[key]; ok && c != nil && c.session != nil && c.status.Error == "" {
+		mcpPoolMu.Unlock()
+		return c
+	}
+	mcpPoolMu.Unlock()
+
+	c := discoverMCP(context.Background(), cfg)
+	if c != nil && c.status.Error == "" && c.session != nil {
+		c.persistent = true
+		mcpPoolMu.Lock()
+		if old, ok := mcpPool[key]; ok && old != nil && old.session != nil {
+			old.cancel()
+			_ = old.session.Close()
+		}
+		mcpPool[key] = c
+		mcpPoolMu.Unlock()
+	}
+	return c
+}
+
+func evictPersistentMCP(c *mcpConnection) {
+	if c == nil || !c.persistent {
+		return
+	}
+	key := mcpPoolKey(c.config)
+	mcpPoolMu.Lock()
+	if cur, ok := mcpPool[key]; ok && cur == c {
+		delete(mcpPool, key)
+	}
+	mcpPoolMu.Unlock()
+	if c.cancel != nil {
+		c.cancel()
+	}
+	if c.session != nil {
+		_ = c.session.Close()
+	}
 }
 type mcpTool struct {
 	connection *mcpConnection
@@ -77,7 +136,13 @@ func (t *Tools) ForRequest(ctx context.Context) (Toolset, func()) {
 		if cfg.Disabled {
 			continue
 		}
-		wg.Go(func() { r.connections[i] = discoverMCP(ctx, cfg) })
+		wg.Go(func() {
+			if cfg.transport() == "stdio" && isMCPPersistentEnabled() {
+				r.connections[i] = getOrOpenPersistentMCP(ctx, cfg)
+			} else {
+				r.connections[i] = discoverMCP(ctx, cfg)
+			}
+		})
 	}
 	wg.Wait()
 	for _, connection := range r.connections {
@@ -109,7 +174,7 @@ func (t *Tools) ForRequest(ctx context.Context) (Toolset, func()) {
 	return r, func() {
 		var wg sync.WaitGroup
 		for _, c := range r.connections {
-			if c != nil && c.session != nil {
+			if c != nil && c.session != nil && !c.persistent {
 				wg.Go(func() { c.cancel(); _ = c.session.Close() })
 			}
 		}
@@ -250,7 +315,25 @@ func (t *mcpRequestTools) Call(ctx context.Context, name, args string) (any, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, tool.connection.config.timeout())
 	defer cancel()
-	result, err := tool.connection.session.CallTool(ctx, &mcp.CallToolParams{Name: tool.function.original, Arguments: jsonv1.RawMessage(args)})
+	var result *mcp.CallToolResult
+	var err error
+	if tool.connection.persistent {
+		tool.connection.callMu.Lock()
+		result, err = tool.connection.session.CallTool(ctx, &mcp.CallToolParams{Name: tool.function.original, Arguments: jsonv1.RawMessage(args)})
+		tool.connection.callMu.Unlock()
+		if err != nil && ctx.Err() == nil {
+			// Reconnect persistent stdio session once if child process died (e.g. EOF / broken pipe)
+			evictPersistentMCP(tool.connection)
+			if fresh := getOrOpenPersistentMCP(ctx, tool.connection.config); fresh != nil && fresh.session != nil && fresh.status.Error == "" {
+				tool.connection = fresh
+				fresh.callMu.Lock()
+				result, err = fresh.session.CallTool(ctx, &mcp.CallToolParams{Name: tool.function.original, Arguments: jsonv1.RawMessage(args)})
+				fresh.callMu.Unlock()
+			}
+		}
+	} else {
+		result, err = tool.connection.session.CallTool(ctx, &mcp.CallToolParams{Name: tool.function.original, Arguments: jsonv1.RawMessage(args)})
+	}
 	var value any
 	if err != nil {
 		err = errors.New("MCP tool call failed or timed out; completion is unknown")
