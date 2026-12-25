@@ -195,12 +195,28 @@ func scoreCandidate(tr Track, query, contentType string) ScoredTrack {
 		titleRatio := (titleHits * 40) / len(tokens)
 		anyRatio := (anyHits * 25) / len(tokens)
 		score += titleRatio + anyRatio
+		corePhrase := strings.Join(tokens, " ")
+		titleInQuery := len(strings.Fields(titleNorm)) >= 2 && len([]rune(titleNorm)) >= 6 && strings.Contains(corePhrase, titleNorm)
 		if anyHits == 0 {
 			score -= 35
 			reasons = append(reasons, "no_query_match")
-		} else if titleHits == len(tokens) {
-			score += 15
-			reasons = append(reasons, "full_title_match")
+		} else {
+			if titleHits == len(tokens) {
+				score += 15
+				reasons = append(reasons, "full_title_match")
+			}
+			// Penalize missing query keywords on multi-word queries (e.g. "ария кощея сектор газа"
+			// must not give high confidence to "Ария царевны — Сектор газовой атаки" where "кощея" is missing),
+			// unless the entire multi-word track title is explicitly contained in a lyric query.
+			missing := len(tokens) - anyHits
+			if len(tokens) >= 3 && missing > 0 && !titleInQuery {
+				pen := missing * 15
+				if pen > 30 {
+					pen = 30
+				}
+				score -= pen
+				reasons = append(reasons, fmt.Sprintf("missing_%d", missing))
+			}
 		}
 		// Artist-only or full-artist match (e.g. "Ария", "System of a Down", "Кино"):
 		// play a top hit by the requested artist immediately instead of asking which song
@@ -213,7 +229,6 @@ func scoreCandidate(tr Track, query, contentType string) ScoredTrack {
 			score += 15
 			reasons = append(reasons, "artist_and_title")
 		}
-		corePhrase := strings.Join(tokens, " ")
 		if artistNorm != "" && len(corePhrase) >= 3 && (artistNorm == corePhrase || strings.Contains(artistNorm, corePhrase)) {
 			score += 10
 			reasons = append(reasons, "exact_artist")
@@ -221,7 +236,7 @@ func scoreCandidate(tr Track, query, contentType string) ScoredTrack {
 		if len(corePhrase) >= 4 && strings.Contains(titleNorm, corePhrase) {
 			score += 20
 			reasons = append(reasons, "exact_phrase")
-		} else if len(strings.Fields(titleNorm)) >= 2 && len([]rune(titleNorm)) >= 6 && strings.Contains(corePhrase, titleNorm) {
+		} else if titleInQuery {
 			// User sang a lyric line or added extra descriptive words containing a multi-word song title
 			// (e.g. "зима холода одинокие дома" -> "зима холода"), without letting a single generic word
 			// like "System" hijack a band query like "System of a Down".

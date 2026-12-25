@@ -82,3 +82,24 @@ func TestRankCandidatesArtistOnlyAndBandName(t *testing.T) {
 		t.Fatalf("expected soad NOT to match Soap with high confidence, got %+v", rSoap[0])
 	}
 }
+
+func TestRankCandidatesMissingKeywordAndVideosFallback(t *testing.T) {
+	// Songs-only wrong match missing key word ("кощея") must NOT get high confidence
+	songsOnly := []Track{
+		{ID: "wrong", Title: "Ария царевны", Artists: "Сектор газовой атаки", DurationMS: 201000},
+		{ID: "wrong2", Title: "Казачья", Artists: "Сектор Газа", DurationMS: 168000},
+	}
+	r1 := rankCandidates(songsOnly, "ария кощея сектор газа", "music", map[string]bool{})
+	if len(r1) > 0 && confidenceLevel(r1[0].Score) == "high" {
+		t.Fatalf("expected missing keyword track NOT to hit high confidence, got %+v", r1[0])
+	}
+
+	// Once Videos tab track is merged in, exact match must win with high confidence
+	withVideo := append(songsOnly, Track{
+		ID: "right", Title: "Сектор газа - ария Кощея бессмертного (Альбом:Кощей бессмертный(1994))", Artists: "Сектор Газа", DurationMS: 129000,
+	})
+	r2 := rankCandidates(withVideo, "ария кощея сектор газа", "music", map[string]bool{})
+	if len(r2) == 0 || r2[0].Track.ID != "right" || confidenceLevel(r2[0].Score) != "high" {
+		t.Fatalf("expected Sector Gaza Kashchey video track to win with high confidence, got %+v", r2)
+	}
+}

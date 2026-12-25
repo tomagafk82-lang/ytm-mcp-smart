@@ -385,7 +385,29 @@ func handlePlayMusic(rawArgs json.RawMessage) any {
 	tRank := time.Now()
 	ranked := rankCandidates(tracks, q, ctype, excluded)
 
-	// Fallback broader search if initial search had weak or zero results
+	// If the top match is the EXACT track already playing right now, the user is repeating/correcting
+	// a bad match — exclude it automatically instead of restarting the same wrong track!
+	if len(ranked) > 0 {
+		if cur, st, _ := currentTrack(); st == "playing" && cur.ID != "" && ranked[0].Track.ID == cur.ID {
+			addRejected(cur.ID, cur.Title)
+			excluded[cur.ID] = true
+			ranked = rankCandidates(tracks, q, ctype, excluded)
+		}
+	}
+
+	// Fallback to YouTube Music Videos tab ("видео <query>") when official Songs tab
+	// has no high-confidence match (common for classic Russian albums like "Сектор Газа — Кащей Бессмертный",
+	// fairy tales, audiobooks, live versions, and viral tracks).
+	if len(ranked) == 0 || confidenceLevel(ranked[0].Score) != "high" {
+		tVid := time.Now()
+		if vtracks, verr := searchTracks("видео " + q); verr == nil && len(vtracks) > 0 {
+			searchMS += time.Since(tVid).Milliseconds()
+			tracks = append(tracks, vtracks...)
+			ranked = rankCandidates(tracks, q, ctype, excluded)
+		}
+	}
+
+	// Fallback broader search if still weak or zero results
 	if len(ranked) == 0 || ranked[0].Score < 20 {
 		tokens := coreTokens(q)
 		if len(tokens) > 0 {

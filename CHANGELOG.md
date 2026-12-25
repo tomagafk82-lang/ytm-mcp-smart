@@ -12,6 +12,7 @@ All notable changes to **YTM MCP Smart** are documented in this file.
   - Restricted `title_in_query` to multi-word titles (preventing single-word `"System"` from outscoring `System Of A Down`).
   - Restricted 4-letter 1-char stemming to Cyrillic tokens (preventing Latin acronyms like `"soad"` from false-matching `"Soap"`).
 - **Artist-Anchored Queue & Background Prewarm (`ytm-mcp/main.go`):** saved queue tracks are anchored to the active track ID so *"следующая"* stays on the requested artist's top hits before falling back to YouTube radio, and triggers background `prewarm_track` so switching tracks takes ~1 s.
+- **YouTube Music Videos Fallback & Missing-Keyword Guard (`ytm-mcp/main.go`, `scoring.go`, `scoring_test.go`):** penalize multi-word queries when a key word is absent (preserving `title_in_query` for lyric lines), automatically query YouTube Music's Videos tab (`видео <query>`) when official Songs lack a high-confidence match (e.g. classic Russian albums/fairy tales), and auto-exclude an already-playing track when repeating/correcting a request.
 - **Continuous `service.log` Rotation Cap (`quasar-bridge/packaging/speaker/control.sh`):** ported upstream PR #137 `logguard` (`copytruncate` at 1 MiB) so long-running deployments cannot fill `/bkupgrade`.
 
 ## [v1.0.0-rc.5] - 2026-12-25 (Pre-release)
