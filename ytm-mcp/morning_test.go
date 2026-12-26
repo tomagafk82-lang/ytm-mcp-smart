@@ -12,10 +12,29 @@ func TestFamilySafeFilter(t *testing.T) {
 		"В моде снова купальники с вырезами на ягодицах",
 		"Произошёл крупный взрыв на складе",
 		"Ящерицы регулируют процесс испражнения на солнце",
+		"ВС РФ до перемирия ударили по четырем сухогрузам в порту Черноморска",
+		"ПВО за ночь сбила 87 украинских беспилотников",
+		"Дни рождения",
+		"Диетолог назвала самые полезные продукты",
 	} {
 		if isFamilySafe(bad) {
 			t.Fatalf("expected unsafe headline to be blocked in family mode: %q", bad)
 		}
+	}
+}
+
+func TestWeatherUnitsAndDirection(t *testing.T) {
+	if got := hpaToMmHg(1013.25); got != 760 {
+		t.Fatalf("hpaToMmHg(1013.25) = %d, want 760", got)
+	}
+	if got := windDirRU(0); got != "северный" {
+		t.Fatalf("windDirRU(0) = %q, want северный", got)
+	}
+	if got := windDirRU(225); got != "юго-западный" {
+		t.Fatalf("windDirRU(225) = %q, want юго-западный", got)
+	}
+	if got := extractClockHHMM("2026-12-26T08:58"); got != "08:58" {
+		t.Fatalf("extractClockHHMM = %q, want 08:58", got)
 	}
 }
 

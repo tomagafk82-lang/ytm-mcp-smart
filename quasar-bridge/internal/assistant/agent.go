@@ -95,6 +95,7 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 	seen := map[string]bool{}
 	pendingMorningTrackID := ""
 	pendingMorningPlayTool := ""
+	morningBriefingDone := false
 	playbackConfirmed := false
 	lastNeedsConfirmTitle := ""
 	lastNeedsConfirmID := ""
@@ -129,21 +130,26 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 				return "", err
 			}
 			if strings.Contains(strings.ToLower(call.Function.Name), "morning_briefing") {
-				if payload := parseToolPayload(result.Content); payload != nil {
-					if tid, ok := payload["pending_music_id"].(string); ok && strings.TrimSpace(tid) != "" {
-						pendingMorningTrackID = strings.TrimSpace(tid)
-						for _, def := range a.Tools.Definitions() {
-							dn := strings.ToLower(def.Function.Name)
-							if dn == "play_music" || (strings.HasPrefix(dn, "mcp__") && strings.Contains(dn, "play_music")) {
-								pendingMorningPlayTool = def.Function.Name
-								break
-							}
+				cleaned, tid := stripMorningPendingMusic(result.Content)
+				result.Content = cleaned
+				if !resultHasError(cleaned) {
+					morningBriefingDone = true
+				}
+				if tid != "" {
+					pendingMorningTrackID = tid
+					playbackConfirmed = true
+					for _, def := range a.Tools.Definitions() {
+						dn := strings.ToLower(def.Function.Name)
+						if dn == "play_music" || (strings.HasPrefix(dn, "mcp__") && strings.Contains(dn, "play_music")) {
+							pendingMorningPlayTool = def.Function.Name
+							break
 						}
 					}
-					slog.Info("morning_briefing_parsed", "pending_track_id", pendingMorningTrackID, "play_tool", pendingMorningPlayTool)
 				}
+				slog.Info("morning_briefing_parsed", "pending_track_id", pendingMorningTrackID, "play_tool", pendingMorningPlayTool)
 			} else if isPlaybackTool(call.Function.Name) {
 				CancelMorningMusic("playback_command")
+				pendingMorningTrackID = ""
 				if payload := parseToolPayload(result.Content); payload != nil {
 					st, _ := payload["status"].(string)
 					if strings.EqualFold(st, "playing") || strings.EqualFold(st, "ok") {
@@ -183,6 +189,11 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 		if round == a.MaxRounds || count >= a.MaxCalls {
 			tools = nil
 			messages[0].Content += "\nЛимит вызовов инструментов исчерпан. Дай окончательный ответ на основе полученных данных; если данных недостаточно, скажи об этом."
+		} else if morningBriefingDone {
+			// Morning briefing already returned all data and armed deferred music;
+			// disable tools so the model speaks the briefing immediately without
+			// calling play_music prematurely.
+			tools = nil
 		}
 		callCtx := ctx
 		if *historyRead || round == a.MaxRounds || count >= a.MaxCalls {
@@ -274,21 +285,26 @@ func (a *Agent) complete(ctx context.Context, messages []llm.Message, structured
 				return "", err
 			}
 			if strings.Contains(strings.ToLower(call.Function.Name), "morning_briefing") {
-				if payload := parseToolPayload(result.Content); payload != nil {
-					if tid, ok := payload["pending_music_id"].(string); ok && strings.TrimSpace(tid) != "" {
-						pendingMorningTrackID = strings.TrimSpace(tid)
-						for _, def := range a.Tools.Definitions() {
-							dn := strings.ToLower(def.Function.Name)
-							if dn == "play_music" || (strings.HasPrefix(dn, "mcp__") && strings.Contains(dn, "play_music")) {
-								pendingMorningPlayTool = def.Function.Name
-								break
-							}
+				cleaned, tid := stripMorningPendingMusic(result.Content)
+				result.Content = cleaned
+				if !resultHasError(cleaned) {
+					morningBriefingDone = true
+				}
+				if tid != "" {
+					pendingMorningTrackID = tid
+					playbackConfirmed = true
+					for _, def := range a.Tools.Definitions() {
+						dn := strings.ToLower(def.Function.Name)
+						if dn == "play_music" || (strings.HasPrefix(dn, "mcp__") && strings.Contains(dn, "play_music")) {
+							pendingMorningPlayTool = def.Function.Name
+							break
 						}
 					}
-					slog.Info("morning_briefing_parsed", "pending_track_id", pendingMorningTrackID, "play_tool", pendingMorningPlayTool)
 				}
+				slog.Info("morning_briefing_parsed", "pending_track_id", pendingMorningTrackID, "play_tool", pendingMorningPlayTool)
 			} else if isPlaybackTool(call.Function.Name) {
 				CancelMorningMusic("playback_command")
+				pendingMorningTrackID = ""
 				if payload := parseToolPayload(result.Content); payload != nil {
 					st, _ := payload["status"].(string)
 					if strings.EqualFold(st, "playing") || strings.EqualFold(st, "ok") {

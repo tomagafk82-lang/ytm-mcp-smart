@@ -2,7 +2,9 @@ package assistant
 
 import (
 	"context"
+	"encoding/json/v2"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -34,13 +36,14 @@ func ScheduleMorningMusic(reqTag, trackID, answerText string, playFn func(contex
 	}
 	CancelMorningMusic("replaced")
 
-	// Adaptive fallback based on Russian TTS speed (~13 chars/sec), clamped to [4s, 45s].
+	// Conservative fallback so native RequestStat (finished_reported=true) wins
+	// reliably and music never talks over the final seconds of a long briefing.
 	chars := utf8.RuneCountInString(answerText)
-	sec := chars / 13
-	if sec < 4 {
-		sec = 4
-	} else if sec > 45 {
-		sec = 45
+	sec := chars/9 + 12
+	if sec < 15 {
+		sec = 15
+	} else if sec > 110 {
+		sec = 110
 	}
 
 	morningMu.Lock()
@@ -54,7 +57,53 @@ func ScheduleMorningMusic(reqTag, trackID, answerText string, playFn func(contex
 	})
 	morningPending = p
 	morningMu.Unlock()
+	prewarmMorningTrackAsync(trackID)
 	slog.Info("morning_music_scheduled", "request", reqTag, "track_id", trackID, "fallback_sec", sec)
+}
+
+// prewarmMorningTrackAsync resolves and caches the morning track stream while
+// Alice is speaking the briefing, so playback begins within ~0.4s of speech end.
+func prewarmMorningTrackAsync(trackID string) {
+	if strings.TrimSpace(trackID) == "" {
+		return
+	}
+	sock := strings.TrimSpace(os.Getenv("QUASAR_YTM_SOCK"))
+	if sock == "" {
+		sock = defaultYTMSockPath
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		y := &YTMPlayback{SockPath: sock}
+		_, _ = y.callSocket(ctx, map[string]any{"action": "prewarm_track", "query": trackID}, 1500*time.Millisecond)
+	}()
+}
+
+// stripMorningPendingMusic extracts pending_music_id from a morning_briefing tool
+// payload and removes it from the JSON passed back to the LLM so the model does
+// not call play_music prematurely before speaking the morning briefing.
+func stripMorningPendingMusic(raw string) (string, string) {
+	payload := parseToolPayload(raw)
+	if payload == nil {
+		return raw, ""
+	}
+	tid, _ := payload["pending_music_id"].(string)
+	tid = strings.TrimSpace(tid)
+	if tid == "" {
+		return raw, ""
+	}
+	// Never overwrite a truncated wrapper with a minimal parsed stub that lacks weather/news!
+	if _, hasFull := payload["status"]; !hasFull {
+		return raw, tid
+	}
+	delete(payload, "pending_music_id")
+	payload["music_auto_scheduled"] = true
+	payload["music_instruction"] = "НЕ вызывай play_music! Утренняя музыка уже запланирована системой и включится автоматически сразу после того, как ты закончишь говорить сводку."
+	cleaned, err := json.Marshal(payload)
+	if err != nil {
+		return raw, tid
+	}
+	return string(cleaned), tid
 }
 
 // NotifyTTSFinished triggers pending morning music only when requestTag matches

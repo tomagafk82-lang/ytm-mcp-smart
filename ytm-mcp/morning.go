@@ -148,6 +148,15 @@ var familyBlockedWords = []string{
 	"скандал", "жертв", "ранен", "войн", "ракет", "обстрел", "дрон", "бпла",
 	"истязан", "избиен", "избил", "приговор", "уголовн", "осужден", "судим", "пытк",
 	"взорвал", "вторжен", "диверси", "спецоперац", "фронт", "секуал", "пошл",
+	// Military briefings, strikes, air-defense reports, crime & tabloid filler
+	"вс рф", "всу", "пво", "перемир", "ударил", "удар по", "ударов по", "поражени",
+	"атаковал", "атак ", "ликвидирован", "беспилотник", "военн", "минобороны",
+	"генштаб", " сво ", "снаряд", "бомб", "боевик", "армии", "армию", "боеприпас",
+	"подрыв", "поджог", "задержан", "следком", "прокуратур", "суд арест", "дтп",
+	"пожар", "сгорел", "утонул", "отравлен", "ботулизм", "заражен", "сухогруз",
+	"высокоскоростн", "цахал", "хамас", "хезболл", "пентагон", "обмен плен",
+	"дни рождения", "диетолог назвал", "гороскоп", "приметы на", "похудеть к",
+	"землетрясен", "цунами", "наводнен",
 }
 
 func isFamilySafe(text string) bool {
@@ -288,6 +297,26 @@ func resolveCoords(ctx context.Context, hc *http.Client, cfg MorningConfig) (geo
 	return geoPoint{}, fmt.Errorf("city not found: %s", cfg.City)
 }
 
+func windDirRU(deg float64) string {
+	dirs := []string{"северный", "северо-восточный", "восточный", "юго-восточный", "южный", "юго-западный", "западный", "северо-западный"}
+	idx := int(math.Round(deg/45.0)) % 8
+	if idx < 0 {
+		idx += 8
+	}
+	return dirs[idx]
+}
+
+func hpaToMmHg(hpa float64) int {
+	return int(math.Round(hpa * 0.750062))
+}
+
+func extractClockHHMM(iso string) string {
+	if idx := strings.IndexByte(iso, 'T'); idx >= 0 && len(iso) >= idx+6 {
+		return iso[idx+1 : idx+6]
+	}
+	return iso
+}
+
 func fetchWeather(ctx context.Context, hc *http.Client, cfg MorningConfig) (map[string]any, error) {
 	pt, err := resolveCoords(ctx, hc, cfg)
 	if err != nil {
@@ -297,7 +326,12 @@ func fetchWeather(ctx context.Context, hc *http.Client, cfg MorningConfig) (map[
 	if tz == "" {
 		tz = "auto"
 	}
-	u := fmt.Sprintf("https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code,wind_speed_10m&hourly=temperature_2m,precipitation_probability,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=%s&forecast_days=1",
+	u := fmt.Sprintf(
+		"https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&wind_speed_unit=ms"+
+			"&current=temperature_2m,apparent_temperature,relative_humidity_2m,surface_pressure,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m"+
+			"&hourly=temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m"+
+			"&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,sunrise,sunset"+
+			"&timezone=%s&forecast_days=1",
 		pt.Lat, pt.Lon, url.QueryEscape(tz))
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	resp, err := hc.Do(req)
@@ -310,21 +344,36 @@ func fetchWeather(ctx context.Context, hc *http.Client, cfg MorningConfig) (map[
 	}
 	var res struct {
 		Current struct {
-			Temp float64 `json:"temperature_2m"`
-			Code int     `json:"weather_code"`
-			Wind float64 `json:"wind_speed_10m"`
+			Temp      float64 `json:"temperature_2m"`
+			FeelsLike float64 `json:"apparent_temperature"`
+			Humidity  int     `json:"relative_humidity_2m"`
+			Pressure  float64 `json:"surface_pressure"`
+			Code      int     `json:"weather_code"`
+			Wind      float64 `json:"wind_speed_10m"`
+			Gusts     float64 `json:"wind_gusts_10m"`
+			WindDir   float64 `json:"wind_direction_10m"`
 		} `json:"current"`
 		Hourly struct {
-			Temp []float64 `json:"temperature_2m"`
-			Prob []int     `json:"precipitation_probability"`
-			Code []int     `json:"weather_code"`
+			Temp      []float64 `json:"temperature_2m"`
+			FeelsLike []float64 `json:"apparent_temperature"`
+			Prob      []int     `json:"precipitation_probability"`
+			Precip    []float64 `json:"precipitation"`
+			Code      []int     `json:"weather_code"`
+			Wind      []float64 `json:"wind_speed_10m"`
 		} `json:"hourly"`
 		Daily struct {
-			Max []float64 `json:"temperature_2m_max"`
-			Min []float64 `json:"temperature_2m_min"`
+			Max          []float64 `json:"temperature_2m_max"`
+			Min          []float64 `json:"temperature_2m_min"`
+			FeelsMax     []float64 `json:"apparent_temperature_max"`
+			FeelsMin     []float64 `json:"apparent_temperature_min"`
+			PrecipSum    []float64 `json:"precipitation_sum"`
+			PrecipMaxPct []int     `json:"precipitation_probability_max"`
+			WindMax      []float64 `json:"wind_speed_10m_max"`
+			Sunrise      []string  `json:"sunrise"`
+			Sunset       []string  `json:"sunset"`
 		} `json:"daily"`
 	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 128<<10))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 192<<10))
 	if json.Unmarshal(body, &res) != nil {
 		return nil, fmt.Errorf("weather parse error")
 	}
@@ -334,24 +383,64 @@ func fetchWeather(ctx context.Context, hc *http.Client, cfg MorningConfig) (map[
 			maxPrecip = p
 		}
 	}
+	if len(res.Daily.PrecipMaxPct) > 0 && res.Daily.PrecipMaxPct[0] > maxPrecip {
+		maxPrecip = res.Daily.PrecipMaxPct[0]
+	}
 	slot := func(idx int) map[string]any {
 		if idx < 0 || idx >= len(res.Hourly.Temp) {
 			return nil
 		}
 		m := map[string]any{"temp_c": roundTemp(res.Hourly.Temp[idx])}
+		if idx < len(res.Hourly.FeelsLike) {
+			m["feels_like_c"] = roundTemp(res.Hourly.FeelsLike[idx])
+		}
 		if idx < len(res.Hourly.Code) {
 			m["condition"] = wmoConditionRU(res.Hourly.Code[idx])
 		}
 		if idx < len(res.Hourly.Prob) {
 			m["precip_pct"] = res.Hourly.Prob[idx]
 		}
+		if idx < len(res.Hourly.Wind) {
+			m["wind_ms"] = roundTemp(res.Hourly.Wind[idx])
+		}
 		return m
 	}
+
+	var tips []string
+	nowT := roundTemp(res.Current.Temp)
+	if len(res.Daily.Min) > 0 && len(res.Daily.Max) > 0 && res.Daily.Min[0] <= 1 && res.Daily.Max[0] >= -2 {
+		tips = append(tips, "возможна гололедица")
+	}
+	if maxPrecip >= 50 {
+		if nowT <= 0 {
+			tips = append(tips, "ожидается снег, одевайтесь теплее")
+		} else {
+			tips = append(tips, "стоит взять зонт")
+		}
+	}
+	if res.Current.Gusts >= 10 || (len(res.Daily.WindMax) > 0 && res.Daily.WindMax[0] >= 10) {
+		tips = append(tips, "порывистый ветер")
+	}
+	if nowT <= -10 {
+		tips = append(tips, "морозно, пригодятся тёплые шапка и перчатки")
+	}
+	mmhg := hpaToMmHg(res.Current.Pressure)
+	if mmhg > 0 && mmhg < 738 {
+		tips = append(tips, "пониженное атмосферное давление")
+	} else if mmhg > 762 {
+		tips = append(tips, "повышенное атмосферное давление")
+	}
+
 	out := map[string]any{
 		"city":           cfg.City,
-		"now_c":          roundTemp(res.Current.Temp),
+		"now_c":          nowT,
+		"feels_like_c":   roundTemp(res.Current.FeelsLike),
 		"condition":      wmoConditionRU(res.Current.Code),
-		"wind_kmh":       roundTemp(res.Current.Wind),
+		"humidity_pct":   res.Current.Humidity,
+		"pressure_mmhg":  mmhg,
+		"wind_ms":        roundTemp(res.Current.Wind),
+		"wind_gusts_ms":  roundTemp(res.Current.Gusts),
+		"wind_dir":       windDirRU(res.Current.WindDir),
 		"precip_max_pct": maxPrecip,
 		"morning":        slot(9),
 		"afternoon":      slot(15),
@@ -363,6 +452,18 @@ func fetchWeather(ctx context.Context, hc *http.Client, cfg MorningConfig) (map[
 	}
 	if len(res.Daily.Max) > 0 {
 		out["max_c"] = roundTemp(res.Daily.Max[0])
+	}
+	if len(res.Daily.PrecipSum) > 0 {
+		out["precip_sum_mm"] = math.Round(res.Daily.PrecipSum[0]*10) / 10
+	}
+	if len(res.Daily.Sunrise) > 0 {
+		out["sunrise"] = extractClockHHMM(res.Daily.Sunrise[0])
+	}
+	if len(res.Daily.Sunset) > 0 {
+		out["sunset"] = extractClockHHMM(res.Daily.Sunset[0])
+	}
+	if len(tips) > 0 {
+		out["advice"] = strings.Join(tips, "; ")
 	}
 	return out, nil
 }
@@ -414,9 +515,13 @@ func fetchRSS(ctx context.Context, hc *http.Client, feedURL, label string, famil
 		if pd, ok := parsePubDate(it.PubDate); ok && pd.Before(cutoff) {
 			continue
 		}
-		sum := cleanHTMLSummary(it.Description, 140)
+		sum := cleanHTMLSummary(it.Description, 75)
 		if family && (!isFamilySafe(t) || !isFamilySafe(sum)) {
 			continue
+		}
+		// Omit redundant summary if it just repeats the title prefix (saves MCP payload budget)
+		if strings.HasPrefix(strings.ToLower(sum), strings.ToLower(t[:min(len(t), 24)])) {
+			sum = ""
 		}
 		sk := "rss:" + t
 		if isSeen(sk) {
@@ -646,19 +751,19 @@ func handleMorningBriefing(rawArgs json.RawMessage) any {
 		shouldPlay = *args.PlayMusic
 	}
 
-	perFeedLimit := 2
+	perFeedLimit := 4
 	histLimit := 1
 	if cfg.Duration == "short" {
-		perFeedLimit = 1
+		perFeedLimit = 3
 		histLimit = 0
 	} else if cfg.Duration == "long" {
-		perFeedLimit = 3
+		perFeedLimit = 5
 		histLimit = 2
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 6500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 4200*time.Millisecond)
 	defer cancel()
-	hc := &http.Client{Timeout: 5500 * time.Millisecond}
+	hc := &http.Client{Timeout: 3500 * time.Millisecond}
 
 	var mu sync.Mutex
 	var weather map[string]any
@@ -670,7 +775,7 @@ func handleMorningBriefing(rawArgs json.RawMessage) any {
 	var musicTrack Track
 	var wg sync.WaitGroup
 
-	// 1. Weather (by explicit coords or city, full day)
+	// 1. Weather (by explicit coords or city, full day + wind/pressure/humidity/sunrise)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -684,33 +789,51 @@ func handleMorningBriefing(rawArgs json.RawMessage) any {
 		}
 	}()
 
-	// 2. Topics / RSS feeds in parallel
-	topicFeedMap := map[string]struct{ url, label string }{
-		"news":    {"https://tass.ru/rss/v2.xml", "Новости"},
-		"tech":    {"https://habr.com/ru/rss/news/", "Технологии"},
-		"science": {"https://lenta.ru/rss/news", "Главное"},
-		"sport":   {"https://lenta.ru/rss/news/sport", "Спорт"},
+	// 2. High-signal Russian top-news, tech, science & sport RSS feeds in parallel
+	type feedSpec struct{ url, label string }
+	topicFeeds := map[string][]feedSpec{
+		"news": {
+			{"https://lenta.ru/rss/top7", "Lenta Топ дня"},
+			{"https://www.vedomosti.ru/rss/news", "Ведомости"},
+		},
+		"tech": {
+			{"https://3dnews.ru/news/rss/", "3DNews"},
+			{"https://www.ixbt.com/export/news.rss", "iXBT"},
+		},
+		"science": {
+			{"https://nplus1.ru/rss", "N+1 Наука"},
+		},
+		"sport": {
+			{"https://lenta.ru/rss/news/sport", "Спорт"},
+		},
 	}
 	wantHistory := false
+	seenFeedURL := map[string]bool{}
 	for _, tp := range cfg.Topics {
 		tlow := strings.ToLower(strings.TrimSpace(tp))
 		if tlow == "history" {
 			wantHistory = true
 			continue
 		}
-		if f, ok := topicFeedMap[tlow]; ok {
-			wg.Add(1)
-			go func(u, lbl string) {
-				defer wg.Done()
-				items, err := fetchRSS(ctx, hc, u, lbl, cfg.FamilyMode, perFeedLimit)
-				mu.Lock()
-				defer mu.Unlock()
-				if err != nil {
-					failed = append(failed, lbl)
-				} else {
-					news = append(news, items...)
+		if feeds, ok := topicFeeds[tlow]; ok {
+			for _, f := range feeds {
+				if seenFeedURL[f.url] {
+					continue
 				}
-			}(f.url, f.label)
+				seenFeedURL[f.url] = true
+				wg.Add(1)
+				go func(u, lbl string) {
+					defer wg.Done()
+					items, err := fetchRSS(ctx, hc, u, lbl, cfg.FamilyMode, perFeedLimit)
+					mu.Lock()
+					defer mu.Unlock()
+					if err != nil {
+						failed = append(failed, lbl)
+					} else {
+						news = append(news, items...)
+					}
+				}(f.url, f.label)
+			}
 		}
 	}
 	for i, cu := range cfg.RSSURLs {
@@ -777,11 +900,14 @@ func handleMorningBriefing(rawArgs json.RawMessage) any {
 
 	wg.Wait()
 
-	// Cap news to 3 concise items & mark ONLY actually returned items as seen
-	if len(news) > 3 && cfg.Duration != "long" {
-		news = news[:3]
-	}
-	for _, n := range news {
+	// Deduplicate & build a diverse pool of up to 8 fresh high-signal news candidates
+	// across sources (fits comfortably within quasar-bridge's 4000-rune MCP payload cap).
+	news = selectDiverseNewsPool(news, 8)
+	// Mark only top 4 as seen so remaining fresh stories stay available later today.
+	for i, n := range news {
+		if i >= 4 {
+			break
+		}
 		toMark = append(toMark, n.seenKey)
 	}
 	fact := wikiFact
@@ -823,6 +949,44 @@ func handleMorningBriefing(rawArgs json.RawMessage) any {
 		"music_artists":    musicTrack.Artists,
 		"sources_failed":   failed,
 	}
+}
+
+func selectDiverseNewsPool(items []newsItem, limit int) []newsItem {
+	if len(items) == 0 {
+		return items
+	}
+	bySource := map[string][]newsItem{}
+	var order []string
+	seenNorm := map[string]bool{}
+	for _, it := range items {
+		norm := normalizeText(it.Title)
+		if norm == "" || seenNorm[norm] {
+			continue
+		}
+		seenNorm[norm] = true
+		if _, ok := bySource[it.Source]; !ok {
+			order = append(order, it.Source)
+		}
+		bySource[it.Source] = append(bySource[it.Source], it)
+	}
+	out := make([]newsItem, 0, min(limit, len(seenNorm)))
+	for round := 0; len(out) < limit; round++ {
+		added := false
+		for _, src := range order {
+			list := bySource[src]
+			if round < len(list) {
+				out = append(out, list[round])
+				added = true
+				if len(out) >= limit {
+					break
+				}
+			}
+		}
+		if !added {
+			break
+		}
+	}
+	return out
 }
 
 func handleGetWeather(raw json.RawMessage) map[string]any {
