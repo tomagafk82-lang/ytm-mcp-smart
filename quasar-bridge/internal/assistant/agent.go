@@ -414,10 +414,15 @@ func parseToolPayload(rawResult string) map[string]any {
 	}
 	if trunc, ok := parsed["truncated"].(bool); ok && trunc {
 		if txt, ok := parsed["text"].(string); ok {
-			if idx := strings.Index(txt, `\"pending_music_id\":\"`); idx >= 0 {
-				rest := txt[idx+len(`\"pending_music_id\":\"`):]
-				if end := strings.Index(rest, `\"`); end > 0 {
-					return map[string]any{"pending_music_id": rest[:end]}
+			for _, pair := range [][2]string{
+				{`\"pending_music_id\":\"`, `\"`},
+				{`"pending_music_id":"`, `"`},
+			} {
+				if idx := strings.Index(txt, pair[0]); idx >= 0 {
+					rest := txt[idx+len(pair[0]):]
+					if end := strings.Index(rest, pair[1]); end > 0 {
+						return map[string]any{"pending_music_id": rest[:end]}
+					}
 				}
 			}
 		}
